@@ -7,8 +7,8 @@ require_once __DIR__ . '/../../utils/workforce_access.php';
 
 class ProjectComplianceController extends BaseAPI
 {
-    private const DEV_RULE_COUNT = 88;
-    private const QA_RULE_COUNT = 47;
+    private const DEV_RULE_COUNT = 91;
+    private const QA_RULE_COUNT = 48;
 
     private static $DEV_RULE_KEYS = [
         'dev_rule_1', 'dev_rule_2', 'dev_rule_3', 'dev_rule_4', 'dev_rule_5',
@@ -29,6 +29,7 @@ class ProjectComplianceController extends BaseAPI
         'dev_rule_78', 'dev_rule_79', 'dev_rule_80', 'dev_rule_81', 'dev_rule_82',
         'dev_rule_83', 'dev_rule_84', 'dev_rule_85', 'dev_rule_86', 'dev_rule_87',
         'dev_rule_88', 'dev_rule_89', 'dev_rule_90', 'dev_rule_91', 'dev_rule_92',
+        'dev_rule_93', 'dev_rule_94', 'dev_rule_95',
     ];
 
     private static $QA_RULE_KEYS = [
@@ -79,6 +80,7 @@ class ProjectComplianceController extends BaseAPI
         'qa_webview_session_isolation',
         'qa_webview_performance_stability',
         'qa_webview_upi_js_checkout',
+        'qa_webhook_privileged_auth',
     ];
 
     private static $BUILTIN_RULE_TITLES = [
@@ -170,6 +172,9 @@ class ProjectComplianceController extends BaseAPI
         'dev_rule_90' => 'iOS UPI Scheme Queries for Checkout App List',
         'dev_rule_91' => 'Payment WebView User-Agent and Subframe Scheme Cancel',
         'dev_rule_92' => 'Merchant UPI Intent Flag After Native Bridge Ready',
+        'dev_rule_93' => 'Incoming Webhook Shared-Secret Gate',
+        'dev_rule_94' => 'No Live Secrets in Committed Config or Docs',
+        'dev_rule_95' => 'Production Config Prefers Local/Env Over Templates',
         'qa_apple_sandbox' => 'The Apple Ecosystem Sandbox',
         'qa_click_attack' => 'The Click Attack Safeguard',
         'qa_theme_interruption' => 'The Theme Interruption Matrix',
@@ -217,6 +222,7 @@ class ProjectComplianceController extends BaseAPI
         'qa_webview_session_isolation' => 'App Session and WebView Data Isolation Drill',
         'qa_webview_performance_stability' => 'WebView Performance and Stability Drill',
         'qa_webview_upi_js_checkout' => 'Hosted Checkout UPI App-List & Intent DoD',
+        'qa_webhook_privileged_auth' => 'Webhook & Privileged Endpoint Auth Regression',
     ];
 
     private static $CLOSED_STATUSES = ['completed', 'release_ready', 'archived'];
