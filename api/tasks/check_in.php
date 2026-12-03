@@ -96,6 +96,21 @@ class CheckInController extends BaseAPI {
                 return;
             }
 
+            // Why: Never allow check-in from 12:00 AM–6:00 AM IST for any user.
+            $quietHoursGate = br_assert_checkin_time_allowed();
+            if (empty($quietHoursGate['ok'])) {
+                $this->sendJsonResponse(
+                    403,
+                    $quietHoursGate['message'] ?? 'Check-in is not allowed between 12:00 AM and 6:00 AM IST.',
+                    [
+                        'checkin_window_blocked' => true,
+                        'checkin_window_opens_at' => $quietHoursGate['opens_at'] ?? '06:00:00',
+                        'checkin_window_opens_at_label' => $quietHoursGate['opens_at_label'] ?? '6:00 AM IST',
+                    ]
+                );
+                return;
+            }
+
             br_ensure_checkin_policy_schema($this->conn);
 
             $dayException = br_day_exception($this->conn, $userId, $submissionDate);

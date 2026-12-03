@@ -28,6 +28,11 @@ if (!defined('BR_CHECKIN_CUTOFF_TIME')) {
     define('BR_CHECKIN_CUTOFF_TIME', '10:00:00');
 }
 
+/** Why: No check-ins from midnight through 05:59:59 IST — window opens at 06:00. */
+if (!defined('BR_CHECKIN_WINDOW_OPENS_AT')) {
+    define('BR_CHECKIN_WINDOW_OPENS_AT', '06:00:00');
+}
+
 /**
  * Default late cutoff (HH:MM:SS, Asia/Kolkata). Prefer br_checkin_cutoff_config($conn).
  */
@@ -456,6 +461,60 @@ function br_is_sunday(string $date): bool
         return false;
     }
     return (int)$dt->format('N') === 7;
+}
+
+/**
+ * Why: Block all check-ins between 12:00 AM and 6:00 AM Asia/Kolkata.
+ *
+ * @return array{
+ *   blocked:bool,
+ *   opens_at:string,
+ *   opens_at_label:string,
+ *   now_time:string,
+ *   message:string|null
+ * }
+ */
+function br_checkin_quiet_hours_status(?DateTimeInterface $now = null): array
+{
+    $tz = new DateTimeZone('Asia/Kolkata');
+    if ($now === null) {
+        $now = new DateTime('now', $tz);
+    } elseif ($now->getTimezone()->getName() !== 'Asia/Kolkata') {
+        $now = DateTime::createFromInterface($now)->setTimezone($tz);
+    }
+
+    $opensAt = (string)BR_CHECKIN_WINDOW_OPENS_AT;
+    $nowTime = $now->format('H:i:s');
+    $blocked = $nowTime < $opensAt;
+
+    return [
+        'blocked' => $blocked,
+        'opens_at' => $opensAt,
+        'opens_at_label' => '6:00 AM IST',
+        'now_time' => $nowTime,
+        'message' => $blocked
+            ? 'Check-in is not allowed between 12:00 AM and 6:00 AM IST. Please try again after 6:00 AM.'
+            : null,
+    ];
+}
+
+/**
+ * Authoritative gate for POST check-in during quiet hours.
+ *
+ * @return array{ok:bool,message?:string,opens_at?:string,opens_at_label?:string}
+ */
+function br_assert_checkin_time_allowed(?DateTimeInterface $now = null): array
+{
+    $status = br_checkin_quiet_hours_status($now);
+    if (!empty($status['blocked'])) {
+        return [
+            'ok' => false,
+            'message' => $status['message'] ?? 'Check-in is not allowed between 12:00 AM and 6:00 AM IST.',
+            'opens_at' => $status['opens_at'],
+            'opens_at_label' => $status['opens_at_label'],
+        ];
+    }
+    return ['ok' => true];
 }
 
 /**
@@ -1371,11 +1430,16 @@ function br_checkin_policy_status(PDO $conn, $userId, string $date): array
     }
 
     $cutoff = br_checkin_cutoff_config($conn);
+    $quietHours = br_checkin_quiet_hours_status();
 
     return [
         'checkin_cutoff' => $cutoff['time'],
         'checkin_cutoff_enabled' => $cutoff['enabled'],
         'checkin_cutoff_label' => $cutoff['label'],
+        'checkin_window_blocked' => !empty($quietHours['blocked']),
+        'checkin_window_opens_at' => $quietHours['opens_at'],
+        'checkin_window_opens_at_label' => $quietHours['opens_at_label'],
+        'checkin_window_message' => $quietHours['message'],
         'is_sunday' => $isSunday,
         'is_office_closed' => $isOfficeClosed,
         'is_holiday' => $isOfficeClosed,
