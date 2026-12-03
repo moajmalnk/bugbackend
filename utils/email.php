@@ -1333,12 +1333,12 @@ function sendCodoRuleStatusEmail(
     <div style=\"font-family: 'Segoe UI', Arial, sans-serif; line-height: 1.6; color: #333; background-color: #f4f7f6; padding: 20px;\">
       <div style=\"max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 4px rgba(0,0,0,0.1);\">
         <div style=\"background-color: {$accent}; color: #ffffff; padding: 20px; text-align: center;\">
-          <h1 style=\"margin: 0; font-size: 22px;\">CODO Rule Response</h1>
+          <h1 style=\"margin: 0; font-size: 22px;\">BugRicer Rules Response</h1>
           <p style=\"margin: 6px 0 0 0; font-size: 14px; opacity: 0.95;\">{$safeStatus}</p>
         </div>
         <div style=\"padding: 24px;\">
           <p style=\"font-size: 15px; margin-top: 0;\">
-            <strong>{$safeUser}</strong> marked a Common CODO rule as <strong>{$safeStatus}</strong>.
+            <strong>{$safeUser}</strong> marked a BugRicer Rules entry as <strong>{$safeStatus}</strong>.
           </p>
           <div style=\"margin: 18px 0; padding: 14px; background-color: {$bg}; border-left: 4px solid {$accent}; border-radius: 4px;\">
             <p style=\"margin: 0; font-size: 14px; color: {$text};\"><strong>Rule:</strong> {$safeTitle}</p>
@@ -1349,13 +1349,13 @@ function sendCodoRuleStatusEmail(
           <p style=\"text-align: center; margin: 24px 0 8px 0;\">
             <a href=\"" . htmlspecialchars((string) $url) . "\"
                style=\"display: inline-block; background-color: {$accent}; color: #ffffff; text-decoration: none; padding: 12px 22px; border-radius: 8px; font-weight: 600;\">
-              Open Common CODO
+              Open BugRicer Rules
             </a>
           </p>
           <p style=\"font-size: 14px; margin-bottom: 0;\">Best regards,<br>The BugRicer Team</p>
         </div>
         <div style=\"background-color: #f8fafc; color: #64748b; padding: 20px; text-align: center; font-size: 12px;\">
-          <p style=\"margin: 0;\">Automated CODO notification from BugRicer.</p>
+          <p style=\"margin: 0;\">Automated BugRicer Rules notification.</p>
           <p style=\"margin: 5px 0 0 0;\">&copy; " . date('Y') . " BugRicer. All rights reserved.</p>
         </div>
       </div>
@@ -1363,9 +1363,9 @@ function sendCodoRuleStatusEmail(
     ";
 
     $text_body = "
-CODO Rule Response — BugRicer
+BugRicer Rules Response — BugRicer
 
-{$username} marked a Common CODO rule as {$statusLabel}.
+{$username} marked a BugRicer Rules entry as {$statusLabel}.
 
 Rule: {$titleDisplay}
 Key: {$ruleKey}

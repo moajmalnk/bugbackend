@@ -31,7 +31,7 @@ class CodoRulesController extends BaseAPI
         }
         $role = strtolower(trim((string)($decoded->role ?? '')));
         if (!in_array($role, self::TEAM_ROLES, true)) {
-            $this->sendJsonResponse(403, 'Access denied. Common CODO is available to admin, developer, tester, and creator.');
+            $this->sendJsonResponse(403, 'Access denied. BugRicer Rules are available to admin, developer, tester, and creator.');
             return null;
         }
         if ($codoTeamOnly && !br_require_codo_standards_access($this, $this->conn, $decoded, 'codo')) {
@@ -306,7 +306,7 @@ class CodoRulesController extends BaseAPI
             return;
         }
         if (!$this->tablesReady()) {
-            $this->sendJsonResponse(503, 'Common CODO is not set up. Run migration 022_codo_common_rules.sql.');
+            $this->sendJsonResponse(503, 'BugRicer Rules are not set up. Run migration 022_codo_common_rules.sql.');
             return;
         }
         if (!$this->ackTableReady()) {
@@ -849,7 +849,7 @@ class CodoRulesController extends BaseAPI
             return;
         }
         if (!$this->tablesReady()) {
-            $this->sendJsonResponse(503, 'Common CODO is not set up. Run migration 022_codo_common_rules.sql.');
+            $this->sendJsonResponse(503, 'BugRicer Rules are not set up. Run migration 022_codo_common_rules.sql.');
             return;
         }
 
@@ -918,7 +918,7 @@ class CodoRulesController extends BaseAPI
             error_log('CodoRulesController::list: ' . $e->getMessage());
             $msg = $e->getMessage();
             if (stripos($msg, "doesn't exist") !== false || stripos($msg, 'codo_common_rules') !== false) {
-                $this->sendJsonResponse(503, 'Common CODO is not set up. Run migration 022_codo_common_rules.sql on the database.');
+                $this->sendJsonResponse(503, 'BugRicer Rules are not set up. Run migration 022_codo_common_rules.sql on the database.');
                 return;
             }
             $this->sendJsonResponse(500, 'Failed to load CODO rules: ' . $msg);
@@ -932,7 +932,7 @@ class CodoRulesController extends BaseAPI
             return;
         }
         if (!$this->tablesReady()) {
-            $this->sendJsonResponse(503, 'Common CODO is not set up. Run migration 022_codo_common_rules.sql.');
+            $this->sendJsonResponse(503, 'BugRicer Rules are not set up. Run migration 022_codo_common_rules.sql.');
             return;
         }
 
@@ -1034,7 +1034,7 @@ class CodoRulesController extends BaseAPI
             return;
         }
         if (!$this->tablesReady()) {
-            $this->sendJsonResponse(503, 'Common CODO is not set up. Run migration 022_codo_common_rules.sql.');
+            $this->sendJsonResponse(503, 'BugRicer Rules are not set up. Run migration 022_codo_common_rules.sql.');
             return;
         }
 
@@ -1151,7 +1151,7 @@ class CodoRulesController extends BaseAPI
             return;
         }
         if (!$this->tablesReady()) {
-            $this->sendJsonResponse(503, 'Common CODO is not set up. Run migration 022_codo_common_rules.sql.');
+            $this->sendJsonResponse(503, 'BugRicer Rules are not set up. Run migration 022_codo_common_rules.sql.');
             return;
         }
 

@@ -2396,7 +2396,7 @@ function sendCodoRuleStatusWhatsAppToAdmins(
         $message .= "• Status: {$statusLabel}\n";
         $message .= "\n🔗 Open: {$url}\n";
         $message .= "\n━━━━━━━━━━━━━━━━━━━━\n";
-        $message .= "_BugRicer · Common CODO_";
+        $message .= "_BugRicer · BugRicer Rules_";
 
         $phoneNumbers = explode(',', WHATSAPP_ADMIN_NUMBERS);
         $results = [];
