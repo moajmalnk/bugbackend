@@ -1,0 +1,178 @@
+<?php
+/**
+ * Why: Web projects store Lighthouse outcomes per audit date with a 48h edit window.
+ * After the window, only Super Admin may fill fields that were never set.
+ */
+
+require_once __DIR__ . '/../config/utils.php';
+
+const BR_WEB_PERF_EDIT_HOURS = 48;
+
+function br_web_perf_ensure_schema(PDO $conn): bool
+{
+    static $ok = null;
+    if ($ok !== null) {
+        return $ok;
+    }
+    try {
+        $res = $conn->query("SHOW TABLES LIKE 'project_web_performance_reports'");
+        $ok = (bool) ($res && $res->fetch(PDO::FETCH_ASSOC));
+        if (!$ok) {
+            $migration = realpath(__DIR__ . '/../migrations/147_project_web_performance_reports.sql');
+            if ($migration && is_readable($migration)) {
+                $sql = file_get_contents($migration);
+                if ($sql !== false) {
+                    foreach (array_filter(array_map('trim', preg_split('/;\s*\n/', $sql))) as $stmt) {
+                        if ($stmt !== '' && stripos($stmt, 'CREATE TABLE') !== false) {
+                            $conn->exec($stmt);
+                        }
+                    }
+                }
+            }
+            $res2 = $conn->query("SHOW TABLES LIKE 'project_web_performance_reports'");
+            $ok = (bool) ($res2 && $res2->fetch(PDO::FETCH_ASSOC));
+        }
+    } catch (Throwable $e) {
+        error_log('br_web_perf_ensure_schema: ' . $e->getMessage());
+        $ok = false;
+    }
+    return $ok;
+}
+
+function br_web_perf_within_edit_window(?string $createdAt): bool
+{
+    if ($createdAt === null || trim($createdAt) === '') {
+        return true;
+    }
+    $ts = strtotime($createdAt);
+    if ($ts === false) {
+        return false;
+    }
+    return (time() - $ts) < BR_WEB_PERF_EDIT_HOURS * 3600;
+}
+
+/**
+ * @param mixed $value
+ */
+function br_web_perf_empty($value): bool
+{
+    if ($value === null) {
+        return true;
+    }
+    if (is_string($value) && trim($value) === '') {
+        return true;
+    }
+    return false;
+}
+
+/**
+ * @param array<string, mixed> $existing
+ * @param array<string, mixed> $incoming
+ * @param bool $isSuperAdmin
+ * @return array{allowed: bool, message: string, merged: array<string, mixed>}
+ */
+function br_web_perf_merge_update(array $existing, array $incoming, bool $isSuperAdmin): array
+{
+    $within = br_web_perf_within_edit_window($existing['created_at'] ?? null);
+    $scoreKeys = [
+        'mobile_performance',
+        'desktop_performance',
+        'mobile_accessibility',
+        'desktop_accessibility',
+        'mobile_best_practices',
+        'desktop_best_practices',
+        'mobile_seo',
+        'desktop_seo',
+    ];
+    $fileKeys = [
+        'mobile_screenshot_path',
+        'mobile_screenshot_name',
+        'desktop_screenshot_path',
+        'desktop_screenshot_name',
+    ];
+    $textKeys = ['notes', 'outcome'];
+
+  $merged = $existing;
+    $allKeys = array_merge($scoreKeys, $fileKeys, $textKeys);
+
+    if ($within) {
+        foreach ($allKeys as $key) {
+            if (array_key_exists($key, $incoming)) {
+                $merged[$key] = $incoming[$key];
+            }
+        }
+        return ['allowed' => true, 'message' => '', 'merged' => $merged];
+    }
+
+    if (!$isSuperAdmin) {
+        return [
+            'allowed' => false,
+            'message' => 'This audit report is locked. Only Super Admin can fill missing fields after 48 hours.',
+            'merged' => $existing,
+        ];
+    }
+
+    $changedExisting = false;
+    foreach ($allKeys as $key) {
+        if (!array_key_exists($key, $incoming)) {
+            continue;
+        }
+        $old = $existing[$key] ?? null;
+        $new = $incoming[$key];
+        if (br_web_perf_empty($old)) {
+            if (!br_web_perf_empty($new)) {
+                $merged[$key] = $new;
+            }
+            continue;
+        }
+        if ((string) $old !== (string) $new) {
+            $changedExisting = true;
+        }
+    }
+
+    if ($changedExisting) {
+        return [
+            'allowed' => false,
+            'message' => 'After 48 hours, Super Admin can only add data that was never saved — not change existing values.',
+            'merged' => $existing,
+        ];
+    }
+
+    return ['allowed' => true, 'message' => '', 'merged' => $merged];
+}
+
+/**
+ * @param mixed $raw
+ */
+function br_web_perf_clamp_score($raw): ?int
+{
+    if ($raw === null || $raw === '') {
+        return null;
+    }
+    $n = (int) $raw;
+    if ($n < 0) {
+        $n = 0;
+    }
+    if ($n > 100) {
+        $n = 100;
+    }
+    return $n;
+}
+
+/**
+ * @param array<string, mixed> $row
+ * @return array<string, mixed>
+ */
+function br_web_perf_shape_row(array $row): array
+{
+    $within = br_web_perf_within_edit_window($row['created_at'] ?? null);
+    $row['edit_window_open'] = $within;
+    $row['edit_locked_at'] = null;
+    if (!$within && !empty($row['created_at'])) {
+        $ts = strtotime((string) $row['created_at']);
+        if ($ts !== false) {
+            $row['edit_locked_at'] = date('c', $ts + BR_WEB_PERF_EDIT_HOURS * 3600);
+        }
+    }
+    return $row;
+}

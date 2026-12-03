@@ -6,7 +6,7 @@ require_once __DIR__ . '/../../config/cors.php';
 header('Content-Type: application/json');
 require_once __DIR__ . '/UserController.php';
 require_once __DIR__ . '/../../utils/user_account_status_history.php';
-require_once __DIR__ . '/../../utils/PermissionManager.php';
+require_once __DIR__ . '/../PermissionManager.php';
 
 try {
     if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
