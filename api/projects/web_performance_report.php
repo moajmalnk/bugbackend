@@ -4,6 +4,7 @@
  * POST   multipart/json → create report (new audit_date)
  * POST with id → update report (48h window or Super Admin gap-fill)
  */
+require_once __DIR__ . '/../../config/cors.php';
 require_once __DIR__ . '/../BaseAPI.php';
 require_once __DIR__ . '/../../config/utils.php';
 require_once __DIR__ . '/../../utils/web_performance_reports.php';
@@ -13,6 +14,11 @@ $api = new BaseAPI();
 $decoded = $api->validateToken();
 $conn = $api->getConnection();
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+
+if (!$conn) {
+    $api->sendJsonResponse(503, 'Database unavailable');
+    exit;
+}
 
 function webPerfStaffCanAccess(BaseAPI $api, $decoded, string $projectId): bool
 {
@@ -344,6 +350,9 @@ try {
 
     $api->sendJsonResponse(405, 'Method not allowed');
 } catch (Throwable $e) {
-    error_log('web_performance_report.php: ' . $e->getMessage());
-    $api->sendJsonResponse(500, 'Internal server error');
+    error_log('web_performance_report.php: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
+    $msg = $e instanceof PDOException
+        ? 'Database error while loading performance reports'
+        : 'Internal server error';
+    $api->sendJsonResponse(500, $msg);
 }
