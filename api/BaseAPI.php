@@ -715,16 +715,15 @@ class BaseAPI {
     }
 
     /**
-     * Why: Global lists (all bugs/projects/stats) are for real admin sessions only.
-     * While impersonating a tester/developer, APIs must use assigned-project scope
-     * so Retests/Bugs/Updates match what that user actually sees.
+     * Why: Global lists (all bugs/projects/stats) follow the *acting* role after
+     * impersonation resolution. An Admin (including when a Super Admin is viewing
+     * an Admin via dashboard link) must see the full catalog — Admins are often
+     * not in project_members. Tester/developer/creator impersonation targets keep
+     * membership scope so Retests/Bugs/Updates match that user's assigned work.
      */
     public static function hasGlobalDataScope($decoded): bool
     {
         if (!$decoded) {
-            return false;
-        }
-        if (self::isImpersonating($decoded)) {
             return false;
         }
         $role = strtolower(trim((string) ($decoded->role ?? '')));

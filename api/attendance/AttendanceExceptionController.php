@@ -277,7 +277,8 @@ class AttendanceExceptionController extends BaseAPI
     }
 
     /**
-     * Why: Admin sidebar page needs every user's exceptions / late days in one view.
+     * Why: Admin sidebar page needs accurate per-user + window KPIs.
+     * Never use LIMIT row counts as totals — that capped exceptions at 500 forever.
      */
     public function listAll()
     {
@@ -287,19 +288,208 @@ class AttendanceExceptionController extends BaseAPI
         $fromDate = (new DateTimeImmutable($today . ' 00:00:00'))
             ->modify('-120 days')
             ->format('Y-m-d');
+        $monthStart = substr($today, 0, 7) . '-01';
+        $lateLimit = br_checkin_late_limit();
+        $rosterSql = br_workforce_roster_sql('u', $this->conn);
 
+        $byUser = [];
+
+        $ensureUser = static function (
+            array &$byUser,
+            string $uid,
+            ?string $username,
+            $role
+        ): void {
+            if ($uid === '' || isset($byUser[$uid])) {
+                return;
+            }
+            $byUser[$uid] = [
+                'user_id' => $uid,
+                'username' => $username !== null && $username !== '' ? $username : 'Unknown',
+                'role' => $role,
+                'exception_count' => 0,
+                'late_count' => 0,
+                'office_active_days' => 0,
+                'latest_exception_date' => null,
+                'latest_late_date' => null,
+            ];
+        };
+
+        // True exception totals + per-user counts (no LIMIT).
+        $exceptionCount = 0;
+        $exceptionsThisMonth = 0;
+        $exceptionPeople = 0;
+        try {
+            $agg = $this->conn->prepare(
+                "SELECT
+                    COUNT(*) AS total_count,
+                    SUM(CASE WHEN e.exception_date >= ? THEN 1 ELSE 0 END) AS month_count,
+                    COUNT(DISTINCT e.user_id) AS people_count
+                 FROM attendance_day_exceptions e
+                 INNER JOIN users u
+                   ON u.id COLLATE utf8mb4_unicode_ci = e.user_id COLLATE utf8mb4_unicode_ci
+                 WHERE e.exception_date >= ?
+                   AND {$rosterSql}
+                   AND (u.account_active IS NULL OR u.account_active = 1)"
+            );
+            $agg->execute([$monthStart, $fromDate]);
+            $aggRow = $agg->fetch(PDO::FETCH_ASSOC) ?: [];
+            $exceptionCount = (int)($aggRow['total_count'] ?? 0);
+            $exceptionsThisMonth = (int)($aggRow['month_count'] ?? 0);
+            $exceptionPeople = (int)($aggRow['people_count'] ?? 0);
+
+            $perUserExc = $this->conn->prepare(
+                "SELECT e.user_id, u.username, u.role,
+                        COUNT(*) AS exception_count,
+                        MAX(e.exception_date) AS latest_exception_date
+                 FROM attendance_day_exceptions e
+                 INNER JOIN users u
+                   ON u.id COLLATE utf8mb4_unicode_ci = e.user_id COLLATE utf8mb4_unicode_ci
+                 WHERE e.exception_date >= ?
+                   AND {$rosterSql}
+                   AND (u.account_active IS NULL OR u.account_active = 1)
+                 GROUP BY e.user_id, u.username, u.role"
+            );
+            $perUserExc->execute([$fromDate]);
+            while ($row = $perUserExc->fetch(PDO::FETCH_ASSOC)) {
+                $uid = (string)($row['user_id'] ?? '');
+                $ensureUser($byUser, $uid, $row['username'] ?? null, $row['role'] ?? null);
+                if ($uid === '') {
+                    continue;
+                }
+                $byUser[$uid]['exception_count'] = (int)($row['exception_count'] ?? 0);
+                $byUser[$uid]['latest_exception_date'] = $row['latest_exception_date'] ?? null;
+                if (!empty($row['username'])) {
+                    $byUser[$uid]['username'] = $row['username'];
+                }
+                if (array_key_exists('role', $row)) {
+                    $byUser[$uid]['role'] = $row['role'];
+                }
+            }
+        } catch (Throwable $e) {
+            error_log('AttendanceExceptionController::listAll exception aggregates: ' . $e->getMessage());
+            $this->sendJsonResponse(500, 'Could not load attendance exceptions: ' . $e->getMessage());
+            return;
+        }
+
+        // True late totals + per-user counts (no LIMIT).
+        $lateCount = 0;
+        $latesThisMonth = 0;
+        $latePeople = 0;
+        $peopleAtLateLimit = 0;
+        try {
+            $lateAgg = $this->conn->prepare(
+                "SELECT
+                    COUNT(*) AS total_count,
+                    SUM(CASE WHEN ws.submission_date >= ? THEN 1 ELSE 0 END) AS month_count,
+                    COUNT(DISTINCT ws.user_id) AS people_count
+                 FROM work_submissions ws
+                 INNER JOIN users u
+                   ON u.id COLLATE utf8mb4_unicode_ci = ws.user_id COLLATE utf8mb4_unicode_ci
+                 WHERE ws.is_late = 1
+                   AND ws.submission_date >= ?
+                   AND {$rosterSql}
+                   AND (u.account_active IS NULL OR u.account_active = 1)"
+            );
+            $lateAgg->execute([$monthStart, $fromDate]);
+            $lateAggRow = $lateAgg->fetch(PDO::FETCH_ASSOC) ?: [];
+            $lateCount = (int)($lateAggRow['total_count'] ?? 0);
+            $latesThisMonth = (int)($lateAggRow['month_count'] ?? 0);
+            $latePeople = (int)($lateAggRow['people_count'] ?? 0);
+
+            $perUserLate = $this->conn->prepare(
+                "SELECT ws.user_id, u.username, u.role,
+                        COUNT(*) AS late_count,
+                        MAX(ws.submission_date) AS latest_late_date
+                 FROM work_submissions ws
+                 INNER JOIN users u
+                   ON u.id COLLATE utf8mb4_unicode_ci = ws.user_id COLLATE utf8mb4_unicode_ci
+                 WHERE ws.is_late = 1
+                   AND ws.submission_date >= ?
+                   AND {$rosterSql}
+                   AND (u.account_active IS NULL OR u.account_active = 1)
+                 GROUP BY ws.user_id, u.username, u.role"
+            );
+            $perUserLate->execute([$fromDate]);
+            while ($row = $perUserLate->fetch(PDO::FETCH_ASSOC)) {
+                $uid = (string)($row['user_id'] ?? '');
+                $ensureUser($byUser, $uid, $row['username'] ?? null, $row['role'] ?? null);
+                if ($uid === '') {
+                    continue;
+                }
+                $lc = (int)($row['late_count'] ?? 0);
+                $byUser[$uid]['late_count'] = $lc;
+                $byUser[$uid]['latest_late_date'] = $row['latest_late_date'] ?? null;
+                if (!empty($row['username'])) {
+                    $byUser[$uid]['username'] = $row['username'];
+                }
+                if (array_key_exists('role', $row)) {
+                    $byUser[$uid]['role'] = $row['role'];
+                }
+                if ($lateLimit > 0 && $lc >= $lateLimit) {
+                    $peopleAtLateLimit++;
+                }
+            }
+        } catch (Throwable $e) {
+            error_log('AttendanceExceptionController::listAll late aggregates: ' . $e->getMessage());
+        }
+
+        // Office check-in day counts per teammate.
+        $officeActiveTotal = 0;
+        $officeActiveThisMonth = 0;
+        try {
+            $officeStmt = $this->conn->prepare(
+                "SELECT ws.user_id, u.username, u.role,
+                        COUNT(DISTINCT ws.submission_date) AS office_active_days,
+                        COUNT(DISTINCT CASE WHEN ws.submission_date >= ? THEN ws.submission_date END) AS office_month_days
+                 FROM work_submissions ws
+                 INNER JOIN users u
+                   ON u.id COLLATE utf8mb4_unicode_ci = ws.user_id COLLATE utf8mb4_unicode_ci
+                 WHERE ws.check_in_time IS NOT NULL
+                   AND ws.submission_date >= ?
+                   AND (ws.work_mode = 'office' OR ws.work_mode IS NULL OR ws.work_mode = '')
+                   AND {$rosterSql}
+                   AND (u.account_active IS NULL OR u.account_active = 1)
+                 GROUP BY ws.user_id, u.username, u.role"
+            );
+            $officeStmt->execute([$monthStart, $fromDate]);
+            while ($row = $officeStmt->fetch(PDO::FETCH_ASSOC)) {
+                $uid = (string)($row['user_id'] ?? '');
+                $ensureUser($byUser, $uid, $row['username'] ?? null, $row['role'] ?? null);
+                if ($uid === '') {
+                    continue;
+                }
+                $days = (int)($row['office_active_days'] ?? 0);
+                $monthDays = (int)($row['office_month_days'] ?? 0);
+                $byUser[$uid]['office_active_days'] = $days;
+                if (!empty($row['username'])) {
+                    $byUser[$uid]['username'] = $row['username'];
+                }
+                if (array_key_exists('role', $row)) {
+                    $byUser[$uid]['role'] = $row['role'];
+                }
+                $officeActiveTotal += $days;
+                $officeActiveThisMonth += $monthDays;
+            }
+        } catch (Throwable $e) {
+            error_log('AttendanceExceptionController::listAll office days: ' . $e->getMessage());
+        }
+
+        // Recent detail rows for tooling / deep links — not used as KPI totals.
         $exceptions = [];
         try {
             $stmt = $this->conn->prepare(
-                'SELECT e.id, e.user_id, e.exception_date, e.allow_wfh, e.forgive_late, e.admin_note,
+                "SELECT e.id, e.user_id, e.exception_date, e.allow_wfh, e.forgive_late, e.admin_note,
                         e.created_by, e.created_at, e.updated_at,
                         u.username, u.role
                  FROM attendance_day_exceptions e
-                 LEFT JOIN users u
+                 INNER JOIN users u
                    ON u.id COLLATE utf8mb4_unicode_ci = e.user_id COLLATE utf8mb4_unicode_ci
                  WHERE e.exception_date >= ?
+                   AND {$rosterSql}
+                   AND (u.account_active IS NULL OR u.account_active = 1)
                  ORDER BY e.exception_date DESC, u.username ASC
-                 LIMIT 500'
+                 LIMIT 100"
             );
             $stmt->execute([$fromDate]);
             while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
@@ -318,23 +508,23 @@ class AttendanceExceptionController extends BaseAPI
                 ];
             }
         } catch (Throwable $e) {
-            error_log('AttendanceExceptionController::listAll exceptions: ' . $e->getMessage());
-            $this->sendJsonResponse(500, 'Could not load attendance exceptions: ' . $e->getMessage());
-            return;
+            error_log('AttendanceExceptionController::listAll recent exceptions: ' . $e->getMessage());
         }
 
         $lateDays = [];
         try {
             $stmt = $this->conn->prepare(
-                'SELECT ws.id, ws.user_id, ws.submission_date, ws.check_in_time, ws.is_late,
+                "SELECT ws.id, ws.user_id, ws.submission_date, ws.check_in_time, ws.is_late,
                         ws.late_strike_consumed, ws.work_mode, u.username, u.role
                  FROM work_submissions ws
-                 LEFT JOIN users u
+                 INNER JOIN users u
                    ON u.id COLLATE utf8mb4_unicode_ci = ws.user_id COLLATE utf8mb4_unicode_ci
                  WHERE ws.is_late = 1
                    AND ws.submission_date >= ?
+                   AND {$rosterSql}
+                   AND (u.account_active IS NULL OR u.account_active = 1)
                  ORDER BY ws.submission_date DESC, u.username ASC
-                 LIMIT 300'
+                 LIMIT 100"
             );
             $stmt->execute([$fromDate]);
             while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
@@ -351,104 +541,9 @@ class AttendanceExceptionController extends BaseAPI
                 ];
             }
         } catch (Throwable $e) {
-            error_log('AttendanceExceptionController::listAll lates: ' . $e->getMessage());
+            error_log('AttendanceExceptionController::listAll recent lates: ' . $e->getMessage());
         }
 
-        // Why: Admins need each teammate's office check-in day count on the roster / header.
-        $officeActiveByUser = [];
-        $officeActiveTotal = 0;
-        try {
-            $officeStmt = $this->conn->prepare(
-                "SELECT ws.user_id, COUNT(DISTINCT ws.submission_date) AS office_active_days
-                 FROM work_submissions ws
-                 INNER JOIN users u
-                   ON u.id COLLATE utf8mb4_unicode_ci = ws.user_id COLLATE utf8mb4_unicode_ci
-                 WHERE ws.check_in_time IS NOT NULL
-                   AND ws.submission_date >= ?
-                   AND (ws.work_mode = 'office' OR ws.work_mode IS NULL OR ws.work_mode = '')
-                   AND " . br_workforce_roster_sql('u', $this->conn) . "
-                   AND (u.account_active IS NULL OR u.account_active = 1)
-                 GROUP BY ws.user_id"
-            );
-            $officeStmt->execute([$fromDate]);
-            while ($row = $officeStmt->fetch(PDO::FETCH_ASSOC)) {
-                $uid = (string)($row['user_id'] ?? '');
-                if ($uid === '') {
-                    continue;
-                }
-                $days = (int)($row['office_active_days'] ?? 0);
-                $officeActiveByUser[$uid] = $days;
-                $officeActiveTotal += $days;
-            }
-        } catch (Throwable $e) {
-            error_log('AttendanceExceptionController::listAll office days: ' . $e->getMessage());
-        }
-
-        // Why: user-first admin UI needs one row per teammate with counts.
-        $byUser = [];
-        foreach ($exceptions as $row) {
-            $uid = (string)($row['user_id'] ?? '');
-            if ($uid === '') {
-                continue;
-            }
-            if (!isset($byUser[$uid])) {
-                $byUser[$uid] = [
-                    'user_id' => $uid,
-                    'username' => $row['username'] ?? 'Unknown',
-                    'role' => $row['role'] ?? null,
-                    'exception_count' => 0,
-                    'late_count' => 0,
-                    'office_active_days' => $officeActiveByUser[$uid] ?? 0,
-                    'latest_exception_date' => null,
-                    'latest_late_date' => null,
-                ];
-            }
-            $byUser[$uid]['exception_count']++;
-            $d = $row['exception_date'] ?? null;
-            if ($d && ($byUser[$uid]['latest_exception_date'] === null || $d > $byUser[$uid]['latest_exception_date'])) {
-                $byUser[$uid]['latest_exception_date'] = $d;
-            }
-        }
-        foreach ($lateDays as $row) {
-            $uid = (string)($row['user_id'] ?? '');
-            if ($uid === '') {
-                continue;
-            }
-            if (!isset($byUser[$uid])) {
-                $byUser[$uid] = [
-                    'user_id' => $uid,
-                    'username' => $row['username'] ?? 'Unknown',
-                    'role' => $row['role'] ?? null,
-                    'exception_count' => 0,
-                    'late_count' => 0,
-                    'office_active_days' => $officeActiveByUser[$uid] ?? 0,
-                    'latest_exception_date' => null,
-                    'latest_late_date' => null,
-                ];
-            }
-            $byUser[$uid]['late_count']++;
-            $d = $row['submission_date'] ?? null;
-            if ($d && ($byUser[$uid]['latest_late_date'] === null || $d > $byUser[$uid]['latest_late_date'])) {
-                $byUser[$uid]['latest_late_date'] = $d;
-            }
-        }
-        // Ensure every user with office days appears even with zero exceptions/lates.
-        foreach ($officeActiveByUser as $uid => $days) {
-            if (!isset($byUser[$uid])) {
-                $byUser[$uid] = [
-                    'user_id' => $uid,
-                    'username' => 'Unknown',
-                    'role' => null,
-                    'exception_count' => 0,
-                    'late_count' => 0,
-                    'office_active_days' => $days,
-                    'latest_exception_date' => null,
-                    'latest_late_date' => null,
-                ];
-            } else {
-                $byUser[$uid]['office_active_days'] = $days;
-            }
-        }
         $usersSummary = array_values($byUser);
         usort($usersSummary, static function ($a, $b) {
             $scoreA = ((int)$a['exception_count'] * 10) + (int)$a['late_count'];
@@ -461,13 +556,21 @@ class AttendanceExceptionController extends BaseAPI
 
         $this->sendJsonResponse(200, 'OK', [
             'today' => $today,
+            'from_date' => $fromDate,
+            'month_start' => $monthStart,
             'exceptions' => $exceptions,
             'late_days' => $lateDays,
             'users' => $usersSummary,
-            'exception_count' => count($exceptions),
-            'late_count' => count($lateDays),
+            'exception_count' => $exceptionCount,
+            'exception_people' => $exceptionPeople,
+            'exceptions_this_month' => $exceptionsThisMonth,
+            'late_count' => $lateCount,
+            'late_people' => $latePeople,
+            'lates_this_month' => $latesThisMonth,
+            'people_at_late_limit' => $peopleAtLateLimit,
             'office_active_days_total' => $officeActiveTotal,
-            'late_limit' => br_checkin_late_limit(),
+            'office_active_days_this_month' => $officeActiveThisMonth,
+            'late_limit' => $lateLimit,
         ]);
     }
 

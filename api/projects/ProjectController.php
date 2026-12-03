@@ -609,34 +609,28 @@ class ProjectController extends BaseAPI
             $user_role_lower = strtolower(trim((string) $user_role));
 
             // Projects list behavior:
-            // - Real admin: all projects
-            // - Developer/tester: all projects (All Projects tab is read-only browse;
-            //   Assigned Projects / check-in filter membership client-side)
-            // - Admin impersonating another user: only that user's assigned projects
-            //   so check-in matches their Assigned Projects view
+            // - Acting Admin (incl. Admin impersonation target): all projects
+            // - Developer/tester (not impersonating): all projects (browse; Assigned filters client-side)
+            // - Impersonating non-admin: only that user's assigned projects (check-in UX)
             $clientIdFilter = isset($_GET['client_id']) ? trim((string) $_GET['client_id']) : '';
             $liveFilter = 'deleted_at IS NULL';
             $clientWhere = $clientIdFilter !== '' ? " WHERE {$liveFilter} AND client_id = ?" : " WHERE {$liveFilter}";
             $clientParams = $clientIdFilter !== '' ? [$clientIdFilter] : [];
+            $isAdminScope = BaseAPI::hasGlobalDataScope($decoded);
 
-            if ($user_role_lower === 'admin' && !$is_impersonated) {
+            if ($isAdminScope || !$is_impersonated) {
+                // Admin catalog, or non-impersonated developer/tester browse
                 $query = "SELECT * FROM projects" . $clientWhere . " ORDER BY created_at DESC";
                 $stmt = $this->conn->prepare($query);
                 $stmt->execute($clientParams);
                 $projects = $stmt->fetchAll(PDO::FETCH_ASSOC);
-            } elseif ($is_impersonated) {
+            } else {
                 $query = "SELECT DISTINCT p.* FROM projects p
                           INNER JOIN project_members pm ON p.id = pm.project_id
                           WHERE pm.user_id = ? AND p.deleted_at IS NULL
                           ORDER BY p.created_at DESC";
                 $stmt = $this->conn->prepare($query);
                 $stmt->execute([$user_id]);
-                $projects = $stmt->fetchAll(PDO::FETCH_ASSOC);
-            } else {
-                // Developer / tester: allow browsing all projects
-                $query = "SELECT * FROM projects" . $clientWhere . " ORDER BY created_at DESC";
-                $stmt = $this->conn->prepare($query);
-                $stmt->execute($clientParams);
                 $projects = $stmt->fetchAll(PDO::FETCH_ASSOC);
             }
 
