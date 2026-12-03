@@ -695,6 +695,7 @@ class PayVerifyController extends BaseAPI
         if ($status === 'verified') {
             $isAdminCaller = $this->isAdmin($decoded);
             $weeksMeta = br_pay_verify_weeks_overlapping_month($bounds['start'], $bounds['end']);
+            $pendingLabels = [];
             foreach ($weeksMeta as $w) {
                 $week = br_pay_verify_ensure_week(
                     $this->conn,
@@ -704,6 +705,19 @@ class PayVerifyController extends BaseAPI
                     $bounds['start'],
                     $bounds['end']
                 );
+                $clipEnd = br_pay_verify_week_clip_end(
+                    (string)($week['week_end'] ?? $w['week_end']),
+                    $yearMonth,
+                    $bounds['end']
+                );
+                // Why: Month portion still open (spill into next month) — wait, don't hard-fail.
+                if (!br_pay_verify_period_is_complete($clipEnd)) {
+                    $this->sendJsonResponse(
+                        422,
+                        'A week that falls in this month is still open. Finish User verify on each week after its month days end, then verify the month.'
+                    );
+                    return;
+                }
                 $weekEmp = (string)($week['employee_status'] ?? '');
                 $weekAdmin = (string)($week['admin_status'] ?? '');
                 if ($weekEmp === 'verified' || $weekAdmin === 'approved') {
@@ -728,9 +742,13 @@ class PayVerifyController extends BaseAPI
                     $autoWeek->execute([$weekNote, $week['id']]);
                     continue;
                 }
+                $pendingLabels[] = substr((string)$w['week_start'], 5) . '–' . substr($clipEnd, 5);
+            }
+            if ($pendingLabels !== []) {
                 $this->sendJsonResponse(
                     422,
-                    'All overlapping weeks must be employee-verified before month verify'
+                    'Verify every week for this month first (User verify), then confirm the month. Pending: '
+                        . implode(', ', $pendingLabels)
                 );
                 return;
             }
