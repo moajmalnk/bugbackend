@@ -49,11 +49,75 @@ function br_web_perf_ensure_schema(PDO $conn): bool
             $res2 = $conn->query("SHOW TABLES LIKE 'project_web_performance_reports'");
             $ok = (bool) ($res2 && $res2->fetch(PDO::FETCH_ASSOC));
         }
+        if ($ok) {
+            try {
+                $conn->query('SELECT id FROM project_web_performance_reports LIMIT 0');
+            } catch (Throwable $probe) {
+                error_log('br_web_perf_ensure_schema probe: ' . $probe->getMessage());
+                $ok = false;
+            }
+        }
     } catch (Throwable $e) {
         error_log('br_web_perf_ensure_schema: ' . $e->getMessage());
         $ok = false;
     }
     return $ok;
+}
+
+/**
+ * @param object $decoded JWT claims from BaseAPI::validateToken()
+ */
+function br_web_perf_staff_can_access(PDO $conn, $decoded, string $projectId): bool
+{
+    $role = strtolower(trim((string) ($decoded->role ?? '')));
+    if ($role === 'admin') {
+        return true;
+    }
+    if (!in_array($role, ['developer', 'tester'], true)) {
+        return false;
+    }
+    try {
+        $stmt = $conn->prepare(
+            'SELECT 1 FROM project_members WHERE project_id = ? AND user_id = ? LIMIT 1'
+        );
+        $stmt->execute([$projectId, $decoded->user_id ?? '']);
+        return (bool) $stmt->fetchColumn();
+    } catch (Throwable $e) {
+        error_log('br_web_perf_staff_can_access: ' . $e->getMessage());
+        return false;
+    }
+}
+
+/**
+ * @return list<array<string, mixed>>
+ */
+function br_web_perf_list_reports(PDO $conn, string $projectId, ?string $auditDate = null, int $limit = 50): array
+{
+    $limit = max(1, min(200, $limit));
+    if ($auditDate !== null && $auditDate !== '') {
+        $stmt = $conn->prepare(
+            'SELECT r.*, u.username AS submitted_by_name
+             FROM project_web_performance_reports r
+             LEFT JOIN users u ON u.id = r.submitted_by
+             WHERE r.project_id = ? AND r.audit_date = ?
+             LIMIT 1'
+        );
+        $stmt->execute([$projectId, $auditDate]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        return $row ? [br_web_perf_shape_row($row)] : [];
+    }
+
+    $stmt = $conn->prepare(
+        "SELECT r.*, u.username AS submitted_by_name
+         FROM project_web_performance_reports r
+         LEFT JOIN users u ON u.id = r.submitted_by
+         WHERE r.project_id = ?
+         ORDER BY r.audit_date DESC, r.created_at DESC
+         LIMIT {$limit}"
+    );
+    $stmt->execute([$projectId]);
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    return array_map('br_web_perf_shape_row', $rows);
 }
 
 function br_web_perf_within_edit_window(?string $createdAt): bool

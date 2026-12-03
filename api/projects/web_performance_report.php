@@ -20,53 +20,6 @@ if (!$conn) {
     exit;
 }
 
-function webPerfStaffCanAccess(BaseAPI $api, $decoded, string $projectId): bool
-{
-    if (BaseAPI::hasGlobalDataScope($decoded)) {
-        return true;
-    }
-    $role = strtolower(trim((string) ($decoded->role ?? '')));
-    if (!in_array($role, ['developer', 'tester'], true)) {
-        return false;
-    }
-    $stmt = $api->getConnection()->prepare(
-        'SELECT 1 FROM project_members WHERE project_id = ? AND user_id = ? LIMIT 1'
-    );
-    $stmt->execute([$projectId, $decoded->user_id ?? '']);
-    return (bool) $stmt->fetchColumn();
-}
-
-/**
- * @return array<string, mixed>
- */
-function webPerfLoadReports(PDO $conn, string $projectId, ?string $auditDate = null): array
-{
-    if ($auditDate !== null && $auditDate !== '') {
-        $stmt = $conn->prepare(
-            'SELECT r.*, u.username AS submitted_by_name
-             FROM project_web_performance_reports r
-             LEFT JOIN users u ON u.id = r.submitted_by
-             WHERE r.project_id = ? AND r.audit_date = ?
-             LIMIT 1'
-        );
-        $stmt->execute([$projectId, $auditDate]);
-        $row = $stmt->fetch(PDO::FETCH_ASSOC);
-        return $row ? [br_web_perf_shape_row($row)] : [];
-    }
-
-    $stmt = $conn->prepare(
-        'SELECT r.*, u.username AS submitted_by_name
-         FROM project_web_performance_reports r
-         LEFT JOIN users u ON u.id = r.submitted_by
-         WHERE r.project_id = ?
-         ORDER BY r.audit_date DESC, r.created_at DESC
-         LIMIT 50'
-    );
-    $stmt->execute([$projectId]);
-    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
-    return array_map('br_web_perf_shape_row', $rows);
-}
-
 /**
  * @param array<string, mixed> $data
  */
@@ -158,13 +111,22 @@ try {
             $api->sendJsonResponse(400, 'project_id is required');
             exit;
         }
-        if (!webPerfStaffCanAccess($api, $decoded, $projectId)) {
+        if (!br_web_perf_staff_can_access($conn, $decoded, $projectId)) {
             $api->sendJsonResponse(403, 'You cannot view performance reports for this project');
             exit;
         }
 
         $auditDate = isset($_GET['audit_date']) ? trim((string) $_GET['audit_date']) : null;
-        $reports = webPerfLoadReports($conn, $projectId, $auditDate);
+        try {
+            $reports = br_web_perf_list_reports($conn, $projectId, $auditDate);
+        } catch (PDOException $e) {
+            error_log('web_performance_report.php list: ' . $e->getMessage());
+            $api->sendJsonResponse(
+                503,
+                'Web performance reports table is missing or outdated. Run migration 147_project_web_performance_reports.sql.'
+            );
+            exit;
+        }
         $isSuper = br_actor_is_super_admin($conn, $decoded);
 
         $api->sendJsonResponse(200, 'OK', [
@@ -193,7 +155,7 @@ try {
         $api->sendJsonResponse(400, 'project_id is required');
         exit;
     }
-    if (!webPerfStaffCanAccess($api, $decoded, $projectId)) {
+    if (!br_web_perf_staff_can_access($conn, $decoded, $projectId)) {
         $api->sendJsonResponse(403, 'You cannot manage performance reports for this project');
         exit;
     }
@@ -282,7 +244,7 @@ try {
                 $projectId,
             ]);
 
-            $reports = webPerfLoadReports($conn, $projectId, $auditDate);
+            $reports = br_web_perf_list_reports($conn, $projectId, $auditDate);
             $api->sendJsonResponse(200, 'Report updated', $reports[0] ?? null);
             exit;
         }
@@ -343,7 +305,7 @@ try {
             $decoded->user_id ?? '',
         ]);
 
-        $reports = webPerfLoadReports($conn, $projectId, $auditDate);
+        $reports = br_web_perf_list_reports($conn, $projectId, $auditDate);
         $api->sendJsonResponse(201, 'Report saved', $reports[0] ?? null);
         exit;
     }
