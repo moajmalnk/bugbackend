@@ -8,6 +8,20 @@ require_once __DIR__ . '/../config/utils.php';
 
 const BR_WEB_PERF_EDIT_HOURS = 48;
 
+function br_web_perf_table_ready(PDO $conn): bool
+{
+    try {
+        $res = $conn->query("SHOW TABLES LIKE 'project_web_performance_reports'");
+        if (!$res || !$res->fetch(PDO::FETCH_NUM)) {
+            return false;
+        }
+        $conn->query('SELECT id FROM project_web_performance_reports LIMIT 0');
+        return true;
+    } catch (Throwable $e) {
+        return false;
+    }
+}
+
 function br_web_perf_ensure_schema(PDO $conn): bool
 {
     static $ok = null;
@@ -44,7 +58,7 @@ function br_web_perf_ensure_schema(PDO $conn): bool
                   UNIQUE KEY `uq_proj_web_perf_audit_date` (`project_id`, `audit_date`),
                   KEY `idx_proj_web_perf_created` (`project_id`, `created_at`),
                   KEY `idx_proj_web_perf_project` (`project_id`)
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
             );
             $res2 = $conn->query("SHOW TABLES LIKE 'project_web_performance_reports'");
             $ok = (bool) ($res2 && $res2->fetch(PDO::FETCH_ASSOC));

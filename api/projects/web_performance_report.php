@@ -100,11 +100,6 @@ function webPerfStoreScreenshot(
 }
 
 try {
-    if (!br_web_perf_ensure_schema($conn)) {
-        $api->sendJsonResponse(503, 'Web performance reports are not set up. Run migration 147_project_web_performance_reports.sql.');
-        exit;
-    }
-
     if ($method === 'GET') {
         $projectId = isset($_GET['project_id']) ? trim((string) $_GET['project_id']) : '';
         if ($projectId === '') {
@@ -116,25 +111,43 @@ try {
             exit;
         }
 
-        $auditDate = isset($_GET['audit_date']) ? trim((string) $_GET['audit_date']) : null;
-        try {
-            $reports = br_web_perf_list_reports($conn, $projectId, $auditDate);
-        } catch (PDOException $e) {
-            error_log('web_performance_report.php list: ' . $e->getMessage());
-            $api->sendJsonResponse(
-                503,
-                'Web performance reports table is missing or outdated. Run migration 147_project_web_performance_reports.sql.'
-            );
-            exit;
+        $schemaReady = br_web_perf_table_ready($conn);
+        if (!$schemaReady) {
+            $schemaReady = br_web_perf_ensure_schema($conn);
         }
+
+        $reports = [];
+        if ($schemaReady) {
+            try {
+                $auditDate = isset($_GET['audit_date']) ? trim((string) $_GET['audit_date']) : null;
+                $reports = br_web_perf_list_reports($conn, $projectId, $auditDate);
+            } catch (PDOException $e) {
+                error_log('web_performance_report.php list: ' . $e->getMessage());
+                $schemaReady = false;
+            }
+        }
+
         $isSuper = br_actor_is_super_admin($conn, $decoded);
+        $setupHint = $schemaReady
+            ? null
+            : 'Run migration 147_project_web_performance_reports.sql on the production database (phpMyAdmin), then save again.';
 
         $api->sendJsonResponse(200, 'OK', [
             'project_id' => $projectId,
             'reports' => $reports,
             'viewer_is_super_admin' => $isSuper,
             'edit_window_hours' => BR_WEB_PERF_EDIT_HOURS,
+            'schema_ready' => $schemaReady,
+            'setup_hint' => $setupHint,
         ]);
+        exit;
+    }
+
+    if (!br_web_perf_ensure_schema($conn)) {
+        $api->sendJsonResponse(
+            503,
+            'Web performance reports are not set up. Run migration 147_project_web_performance_reports.sql on the production database.'
+        );
         exit;
     }
 

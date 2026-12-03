@@ -26,4 +26,4 @@ CREATE TABLE IF NOT EXISTS `project_web_performance_reports` (
   UNIQUE KEY `uq_proj_web_perf_audit_date` (`project_id`, `audit_date`),
   KEY `idx_proj_web_perf_created` (`project_id`, `created_at`),
   KEY `idx_proj_web_perf_project` (`project_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
