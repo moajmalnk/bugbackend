@@ -2721,6 +2721,26 @@ class BugController extends BaseAPI {
             $duplicate = (int) ($row['duplicate'] ?? 0);
             $open = (int) ($row['open_count'] ?? ($pending + $inProgress));
 
+            // Why: "Raised" = bugs filed in the window (created_at), not touch-by-update noise.
+            $raised = (int) ($row['total'] ?? 0);
+            if ($from && $to) {
+                $raisedWhere = [$this->bugRecycleBinExclude('b'), 'DATE(b.created_at) BETWEEN ? AND ?'];
+                $raisedParams = [$from, $to];
+                if ($accessUserId) {
+                    $raisedWhere[] = "b.project_id IN (
+                        SELECT DISTINCT project_id FROM project_members WHERE user_id = ?
+                        UNION
+                        SELECT DISTINCT id FROM projects WHERE created_by = ?
+                    )";
+                    $raisedParams[] = $accessUserId;
+                    $raisedParams[] = $accessUserId;
+                }
+                $raisedSql = ' WHERE ' . implode(' AND ', $raisedWhere);
+                $raisedStmt = $this->conn->prepare("SELECT COUNT(*) AS total FROM bugs b{$raisedSql}");
+                $raisedStmt->execute($raisedParams);
+                $raised = (int) ($raisedStmt->fetch(PDO::FETCH_ASSOC)['total'] ?? 0);
+            }
+
             $fixedScope = null;
             if ($from && $to) {
                 $fixedScope = $this->dashboardFixedInPeriodScope($from, $to, $accessUserId);
@@ -2790,6 +2810,7 @@ class BugController extends BaseAPI {
                 'rejected' => $rejected,
                 'duplicate' => $duplicate,
                 'open' => $open,
+                'raised' => $raised,
                 'resolved' => $fixedScope ? ($fixed + $rejected) : (int) ($row['resolved'] ?? ($fixed + $rejected)),
                 'total' => $fixedScope
                     ? ($pending + $inProgress + $fixed + $declined + $rejected + $duplicate)
