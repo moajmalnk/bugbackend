@@ -318,11 +318,10 @@ function backup_require_settings_permission(BaseAPI $api): object
         $api->sendJsonResponse(401, 'Invalid token');
     }
 
-    $permissionManager = PermissionManager::getInstance();
-    $legacyRole = $decoded->role ?? null;
-    if (!$permissionManager->hasPermissionOrAdmin($decoded->user_id, 'BACKUP_MANAGE', $legacyRole)
-        && !$permissionManager->hasPermissionOrAdmin($decoded->user_id, 'SETTINGS_EDIT', $legacyRole)) {
-        $api->sendJsonResponse(403, 'You do not have permission to access backups');
+    require_once __DIR__ . '/../../utils/super_admin.php';
+    // Why: BugBackup is Super Admin only — disaster recovery must not be Admin-wide.
+    if (!br_actor_is_super_admin($api->getConnection(), $decoded)) {
+        $api->sendJsonResponse(403, 'BugBackup access is Super Admin only');
     }
 
     return $decoded;

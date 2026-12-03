@@ -6,10 +6,10 @@ $api = new BaseAPI();
 $conn = $api->getConnection();
 
 $decoded = $api->validateToken();
-require_once __DIR__ . '/../PermissionManager.php';
-$pm = PermissionManager::getInstance();
-if (!$decoded || !$pm->hasPermissionOrAdmin($decoded->user_id ?? '', 'SETTINGS_EDIT', $decoded->role ?? null)) {
-    $api->sendJsonResponse(403, "SETTINGS_EDIT permission required");
+require_once __DIR__ . '/../../utils/super_admin.php';
+// Why: Settings mutations are Super Admin only — regular Admins share JWT role admin.
+if (!$decoded || !br_actor_is_super_admin($conn, $decoded)) {
+    $api->sendJsonResponse(403, 'Settings access is Super Admin only');
     exit;
 }
 

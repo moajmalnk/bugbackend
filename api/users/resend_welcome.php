@@ -24,13 +24,9 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 
 $actor = $api->validateToken();
-$actorRole = strtolower((string) ($actor->role ?? ''));
-if ($actorRole !== 'admin' && !PermissionManager::getInstance()->hasPermissionOrAdmin(
-    (string) ($actor->user_id ?? ''),
-    'USERS_CREATE',
-    $actor->role ?? null
-)) {
-    $api->sendJsonResponse(403, 'USERS_CREATE permission required');
+require_once __DIR__ . '/../../utils/super_admin.php';
+if (!br_actor_is_super_admin($api->getConnection(), $actor)) {
+    $api->sendJsonResponse(403, 'User management is Super Admin only');
 }
 
 $data = json_decode(file_get_contents('php://input'), true) ?: [];

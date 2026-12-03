@@ -170,13 +170,10 @@ class RecycleBinController extends BaseAPI
         if (!$decoded) {
             return null;
         }
-        if (strtolower((string) ($decoded->role ?? '')) === 'admin') {
-            return $decoded;
-        }
-        $pm = PermissionManager::getInstance();
-        $legacyRole = $decoded->role ?? null;
-        if (!$pm->hasPermissionOrAdmin($decoded->user_id, 'RECYCLE_BIN_MANAGE', $legacyRole)) {
-            $this->sendJsonResponse(403, 'Manage permission required.');
+        require_once __DIR__ . '/../../utils/super_admin.php';
+        // Why: Recycle Bin manage is Super Admin only (regular Admins share JWT role admin).
+        if (!br_actor_is_super_admin($this->conn, $decoded)) {
+            $this->sendJsonResponse(403, 'Recycle Bin access is Super Admin only');
             return null;
         }
         return $decoded;
@@ -184,10 +181,7 @@ class RecycleBinController extends BaseAPI
 
     private function canAccessRecycleBin($decoded): bool
     {
-        if (strtolower((string) ($decoded->role ?? '')) === 'admin') {
-            return true;
-        }
-        $pm = PermissionManager::getInstance();
-        return $pm->hasPermissionOrAdmin($decoded->user_id, 'RECYCLE_BIN_VIEW', $decoded->role ?? null);
+        require_once __DIR__ . '/../../utils/super_admin.php';
+        return br_actor_is_super_admin($this->conn, $decoded);
     }
 }

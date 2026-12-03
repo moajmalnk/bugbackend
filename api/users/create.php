@@ -15,13 +15,10 @@ try {
     if (!$actor || !isset($actor->user_id)) {
         throw new Exception('Authentication failed', 401);
     }
-    $isAdmin = strtolower((string) ($actor->role ?? '')) === 'admin';
-    if (!$isAdmin && !PermissionManager::getInstance()->hasPermissionOrAdmin(
-        (string) $actor->user_id,
-        'USERS_CREATE',
-        $actor->role ?? null
-    )) {
-        throw new Exception('USERS_CREATE permission required', 403);
+    require_once __DIR__ . '/../../utils/super_admin.php';
+    // Why: User create is Super Admin only — regular Admins share JWT role admin.
+    if (!br_actor_is_super_admin($controller->getConnection(), $actor)) {
+        throw new Exception('User management is Super Admin only', 403);
     }
 
     // Get request data

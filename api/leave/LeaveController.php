@@ -6,6 +6,7 @@ require_once __DIR__ . '/../../utils/leave_attendance.php';
 require_once __DIR__ . '/../../utils/bug_dates_recurrence.php';
 require_once __DIR__ . '/../../utils/workforce_access.php';
 require_once __DIR__ . '/../../utils/leave_activity.php';
+require_once __DIR__ . '/../../utils/super_admin.php';
 
 class LeaveController extends BaseAPI
 {
@@ -36,6 +37,17 @@ class LeaveController extends BaseAPI
             return false;
         }
         return true;
+    }
+
+    /** Why: Official Leave grant/edit is Super Admin only; Leave requests stay Admin. */
+    private function requireOfficialLeaveSuperAdmin($decoded): bool
+    {
+        return br_require_super_admin(
+            $this,
+            $this->conn,
+            $decoded,
+            'Official Leave access is Super Admin only'
+        );
     }
 
     private function requireWorkforce($decoded): bool
@@ -714,7 +726,7 @@ class LeaveController extends BaseAPI
             if (!$decoded || !$this->ensureLeaveReady()) {
                 return;
             }
-            if (!$this->requireAdmin($decoded)) {
+            if (!$this->requireOfficialLeaveSuperAdmin($decoded)) {
                 return;
             }
 
@@ -1019,7 +1031,7 @@ class LeaveController extends BaseAPI
             if (!$decoded || !$this->ensureLeaveReady()) {
                 return;
             }
-            if (!$this->requireAdmin($decoded)) {
+            if (!$this->requireOfficialLeaveSuperAdmin($decoded)) {
                 return;
             }
 
@@ -1112,7 +1124,7 @@ class LeaveController extends BaseAPI
             if (!$decoded || !$this->ensureLeaveReady()) {
                 return;
             }
-            if (!$this->requireAdmin($decoded)) {
+            if (!$this->requireOfficialLeaveSuperAdmin($decoded)) {
                 return;
             }
 
@@ -1229,7 +1241,7 @@ class LeaveController extends BaseAPI
             if (!$decoded || !$this->ensureLeaveReady()) {
                 return;
             }
-            if (!$this->requireAdmin($decoded)) {
+            if (!$this->requireOfficialLeaveSuperAdmin($decoded)) {
                 return;
             }
 
@@ -1401,7 +1413,7 @@ class LeaveController extends BaseAPI
             if (!$decoded || !$this->ensureLeaveReady()) {
                 return;
             }
-            if (!$this->requireAdmin($decoded)) {
+            if (!$this->requireOfficialLeaveSuperAdmin($decoded)) {
                 return;
             }
 

@@ -82,10 +82,10 @@ try {
         }
     }
 
-    // Why: Editing another account or changing any role / tester type / CODO standards access /
-    // onboarding mode must be an admin action; otherwise any login could escalate its own privileges
-    // or switch off its own onboarding.
-    $isAdmin = strtolower((string) ($actor->role ?? '')) === 'admin';
+    // Why: Editing another account / roles / standards is Super Admin only.
+    // Self profile without privilege fields remains allowed (or use update_own_profile).
+    require_once __DIR__ . '/../../utils/super_admin.php';
+    $isSuperAdmin = br_actor_is_super_admin($controller->getConnection(), $actor);
     $touchesPrivileges = array_key_exists('role', $data)
         || array_key_exists('role_id', $data)
         || array_key_exists('tester_type', $data)
@@ -95,21 +95,8 @@ try {
         || array_key_exists('is_super_admin', $data);
     $isOtherUser = (string) $data['id'] !== (string) $actor->user_id;
     $touchesAvatar = array_key_exists('avatar', $data);
-    if (
-        !$isAdmin
-        && ($touchesPrivileges || $isOtherUser || $touchesAvatar)
-        && !PermissionManager::getInstance()->hasPermissionOrAdmin(
-            (string) $actor->user_id,
-            'USERS_EDIT',
-            $actor->role ?? null
-        )
-    ) {
-        throw new Exception('USERS_EDIT permission required', 403);
-    }
-
-    // Non-admins may only update their own account without privilege fields (JSON path).
-    if (!$isAdmin && $touchesAvatar && $isOtherUser) {
-        throw new Exception('USERS_EDIT permission required', 403);
+    if (($touchesPrivileges || $isOtherUser || ($touchesAvatar && $isOtherUser)) && !$isSuperAdmin) {
+        throw new Exception('User management is Super Admin only', 403);
     }
 
     // Update user

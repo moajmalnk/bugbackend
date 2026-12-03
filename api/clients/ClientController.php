@@ -115,13 +115,10 @@ class ClientController extends BaseAPI
 
     private function requireAdmin($decoded): void
     {
-        $pm = PermissionManager::getInstance();
-        if (!$pm->hasPermissionOrAdmin(
-            $decoded->user_id ?? '',
-            'CLIENTS_VIEW',
-            $decoded->role ?? null
-        )) {
-            $this->sendJsonResponse(403, 'Only users with CLIENTS_VIEW can manage clients');
+        require_once __DIR__ . '/../../utils/super_admin.php';
+        // Why: Client CRM is Super Admin only — regular Admins share JWT role `admin`.
+        if (!br_actor_is_super_admin($this->conn, $decoded)) {
+            $this->sendJsonResponse(403, 'Clients access is Super Admin only');
             exit;
         }
     }

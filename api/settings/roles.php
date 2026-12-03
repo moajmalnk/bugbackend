@@ -24,40 +24,31 @@ class RolesController extends BaseAPI {
             
             $userId = $decoded->user_id;
             $this->currentUserId = $userId;
-            
-            // Check user's role for permission-based access
-            $stmt = $this->conn->prepare("SELECT role, role_id FROM users WHERE id = ?");
-            $stmt->execute([$userId]);
-            $user = $stmt->fetch(PDO::FETCH_ASSOC);
-            $legacyRole = $user['role'] ?? ($decoded->role ?? null);
 
-            require_once __DIR__ . '/../PermissionManager.php';
-            $pm = PermissionManager::getInstance();
-            
+            require_once __DIR__ . '/../../utils/super_admin.php';
+
             // GET /api/settings/roles - List all roles (allow all authenticated users)
             if ($method === 'GET') {
                 $this->listRoles();
             }
-            // POST /api/settings/roles - Create new role (ROLES_MANAGE or admin)
+            // Mutations: Super Admin only (Settings CRM is hierarchy-gated).
             elseif ($method === 'POST') {
-                if (!$pm->hasPermissionOrAdmin($userId, 'ROLES_MANAGE', $legacyRole)) {
-                    $this->sendJsonResponse(403, "Access denied. ROLES_MANAGE permission required.");
+                if (!br_actor_is_super_admin($this->conn, $decoded)) {
+                    $this->sendJsonResponse(403, 'Roles management is Super Admin only');
                     return;
                 }
                 $this->createRole();
             }
-            // PUT /api/settings/roles/{roleId} - Update role
             elseif ($method === 'PUT') {
-                if (!$pm->hasPermissionOrAdmin($userId, 'ROLES_MANAGE', $legacyRole)) {
-                    $this->sendJsonResponse(403, "Access denied. ROLES_MANAGE permission required.");
+                if (!br_actor_is_super_admin($this->conn, $decoded)) {
+                    $this->sendJsonResponse(403, 'Roles management is Super Admin only');
                     return;
                 }
                 $this->updateRole();
             }
-            // DELETE /api/settings/roles/{roleId} - Delete role
             elseif ($method === 'DELETE') {
-                if (!$pm->hasPermissionOrAdmin($userId, 'ROLES_MANAGE', $legacyRole)) {
-                    $this->sendJsonResponse(403, "Access denied. ROLES_MANAGE permission required.");
+                if (!br_actor_is_super_admin($this->conn, $decoded)) {
+                    $this->sendJsonResponse(403, 'Roles management is Super Admin only');
                     return;
                 }
                 $this->deleteRole();

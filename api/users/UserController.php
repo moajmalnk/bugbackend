@@ -584,26 +584,26 @@ class UserController extends BaseAPI {
             }
 
             $decoded = $this->validateToken();
+            // Why: User directory delete is Super Admin only (same surface as Users CRM).
+            if (!br_require_super_admin(
+                $this,
+                $this->conn,
+                $decoded,
+                'User management is Super Admin only'
+            )) {
+                return;
+            }
             $targetFlags = br_fetch_user_admin_flags($this->conn, (string) $userId);
             if (!$targetFlags) {
                 $this->sendJsonResponse(404, "User not found");
                 return;
             }
-            $targetIsAdmin = br_role_is_admin_enum($targetFlags['role'] ?? null);
             $targetIsSuper = (int) ($targetFlags['is_super_admin'] ?? 0) === 1;
-            $actorIsSuper = br_actor_is_super_admin($this->conn, $decoded);
             if ($targetIsSuper) {
-                if (!$actorIsSuper) {
-                    $this->sendJsonResponse(403, 'Only a Super Admin can delete Super Admin accounts');
-                    return;
-                }
                 if (br_count_super_admins($this->conn) <= 1) {
                     $this->sendJsonResponse(403, 'Cannot delete the last Super Admin');
                     return;
                 }
-            } elseif ($targetIsAdmin && !$actorIsSuper) {
-                $this->sendJsonResponse(403, 'Only a Super Admin can delete Admin accounts');
-                return;
             }
 
             // Normal delete → recycle bin. Force delete → permanent removal.
@@ -795,6 +795,17 @@ class UserController extends BaseAPI {
 
     public function createUser($data) {
         try {
+            // Why: User provisioning is Super Admin only from now on.
+            $actorGate = $this->validateToken();
+            if (!br_require_super_admin(
+                $this,
+                $this->conn,
+                $actorGate,
+                'User management is Super Admin only'
+            )) {
+                return;
+            }
+
             $username = trim($data['username'] ?? '');
             $email = trim($data['email'] ?? '');
             $password = isset($data['password']) ? trim((string) $data['password']) : '';
@@ -804,7 +815,7 @@ class UserController extends BaseAPI {
             $joiningDateRaw = isset($data['joining_date']) ? trim((string)$data['joining_date']) : '';
             $joiningDate = null;
             if ($joiningDateRaw !== '') {
-                $actor = $this->validateToken();
+                $actor = $actorGate;
                 if (!isset($actor->role) || strtolower((string)$actor->role) !== 'admin') {
                     $this->sendJsonResponse(403, "Only administrators can set joining date");
                     return;

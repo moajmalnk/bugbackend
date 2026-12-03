@@ -98,6 +98,8 @@ class AdminSidebarCountsController extends BaseAPI
         $legacyRole = $decoded->role ?? null;
         $role = strtolower(trim((string) $legacyRole));
         $isAdmin = $role === 'admin';
+        require_once __DIR__ . '/../../utils/super_admin.php';
+        $isSuperAdmin = br_actor_is_super_admin($this->conn, $decoded);
         $can = static function (string $key) use ($pm, $userId, $legacyRole): bool {
             return $pm->hasPermissionOrAdmin($userId, $key, $legacyRole);
         };
@@ -356,16 +358,17 @@ class AdminSidebarCountsController extends BaseAPI
             $counts['push'] = $this->countOrZero('SELECT COUNT(*) FROM users');
         }
 
-        if ($can('USERS_VIEW') && $this->dbTableExists('users')) {
+        // Why: Users / Clients / OT / Settings / Backup / Recycle badges are Super Admin nav only.
+        if ($isSuperAdmin && $this->dbTableExists('users')) {
             $counts['users'] = $this->countOrZero('SELECT COUNT(*) FROM users');
         }
 
-        if ($can('CLIENTS_VIEW') && $this->dbTableExists('clients')) {
+        if ($isSuperAdmin && $this->dbTableExists('clients')) {
             $counts['clients'] = $this->countOrZero('SELECT COUNT(*) FROM clients');
         }
 
         if (
-            $can('OVERTIME_MANAGE')
+            $isSuperAdmin
             && $this->dbTableExists('work_submissions')
             && $this->dbColumnExists('work_submissions', 'extra_hours_approval_status')
         ) {
@@ -432,18 +435,15 @@ class AdminSidebarCountsController extends BaseAPI
             $counts['shorts'] = $this->countOrZero('SELECT COUNT(*) FROM shorts');
         }
 
-        if ($can('SETTINGS_EDIT') && $this->dbTableExists('settings')) {
+        if ($isSuperAdmin && $this->dbTableExists('settings')) {
             $counts['settings'] = $this->countOrZero('SELECT COUNT(*) FROM settings');
         }
 
-        if (
-            ($can('BACKUP_MANAGE') || $can('SETTINGS_EDIT'))
-            && $this->dbTableExists('backup_jobs')
-        ) {
+        if ($isSuperAdmin && $this->dbTableExists('backup_jobs')) {
             $counts['backup'] = $this->countOrZero('SELECT COUNT(*) FROM backup_jobs');
         }
 
-        if ($can('RECYCLE_BIN_VIEW') && $this->dbTableExists('recycle_bin_items')) {
+        if ($isSuperAdmin && $this->dbTableExists('recycle_bin_items')) {
             $counts['recycleBin'] = $this->countOrZero(
                 'SELECT COUNT(*) FROM recycle_bin_items
                  WHERE restored_at IS NULL AND purged_at IS NULL'

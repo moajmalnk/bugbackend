@@ -7,8 +7,23 @@ require_once __DIR__ . '/../../utils/weekly_report.php';
 require_once __DIR__ . '/../../utils/checkout_time_allocation.php';
 require_once __DIR__ . '/../../utils/work_submission_ot.php';
 require_once __DIR__ . '/../../utils/workforce_access.php';
+require_once __DIR__ . '/../../utils/super_admin.php';
 
 class WorkSubmissionController extends BaseAPI {
+    /**
+     * Why: OT review + add/fix hours are Super Admin only — regular Admins
+     * share JWT role `admin` but must not manage these surfaces.
+     */
+    private function requireOvertimeSuperAdmin($decoded): bool
+    {
+        return br_require_super_admin(
+            $this,
+            $this->conn,
+            $decoded,
+            'OT and fix-hours access is Super Admin only'
+        );
+    }
+
     public function submit($payload) {
         try {
             $decoded = $this->validateToken();
@@ -730,13 +745,7 @@ class WorkSubmissionController extends BaseAPI {
 
     public function allRequestSubmissions($q) {
         $decoded = $this->validateToken();
-        $pm = PermissionManager::getInstance();
-        if (!$pm->hasPermissionOrAdmin(
-            $decoded->user_id ?? '',
-            'OVERTIME_MANAGE',
-            $decoded->role ?? null
-        )) {
-            $this->sendJsonResponse(403, 'Access denied');
+        if (!$this->requireOvertimeSuperAdmin($decoded)) {
             return;
         }
         $role = strtolower((string)($decoded->role ?? ''));
@@ -1251,8 +1260,7 @@ class WorkSubmissionController extends BaseAPI {
     public function reviewOvertimeRequest($payload) {
         try {
             $decoded = $this->validateToken();
-            if (strtolower((string)($decoded->role ?? '')) !== 'admin') {
-                $this->sendJsonResponse(403, 'Access denied');
+            if (!$this->requireOvertimeSuperAdmin($decoded)) {
                 return;
             }
             $this->ensureExtraHoursApprovalColumns();
@@ -1327,13 +1335,12 @@ class WorkSubmissionController extends BaseAPI {
     }
 
     /**
-     * Admin-only: add or fix regular work hours when a developer forgot checkout.
+     * Super Admin only: add or fix regular work hours when a developer forgot checkout.
      */
     public function adminUpsertSubmission($payload) {
         try {
             $decoded = $this->validateToken();
-            if (strtolower((string)($decoded->role ?? '')) !== 'admin') {
-                $this->sendJsonResponse(403, 'Access denied');
+            if (!$this->requireOvertimeSuperAdmin($decoded)) {
                 return;
             }
 
@@ -1502,13 +1509,12 @@ class WorkSubmissionController extends BaseAPI {
     }
 
     /**
-     * Admin full-day edit: update any fields on an existing work_submissions row.
+     * Super Admin full-day edit: update any fields on an existing work_submissions row.
      */
     public function adminUpdateSubmission($payload) {
         try {
             $decoded = $this->validateToken();
-            if (strtolower((string)($decoded->role ?? '')) !== 'admin') {
-                $this->sendJsonResponse(403, 'Access denied');
+            if (!$this->requireOvertimeSuperAdmin($decoded)) {
                 return;
             }
 

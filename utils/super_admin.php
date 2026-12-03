@@ -45,6 +45,28 @@ function br_actor_is_super_admin(PDO $conn, ?object $actor): bool
     return br_user_is_super_admin($conn, (string) $actor->user_id);
 }
 
+/**
+ * Why: Hierarchy-sensitive modules (OT, Official Leave, fix hours, Users CRM,
+ * Clients, Settings, BugBackup, Recycle Bin) must reject regular Admins even
+ * though JWT role is still `admin` (CODO Rule 60).
+ *
+ * @param BaseAPI $api
+ * @param PDO $conn
+ * @param object|null $actor
+ * @param string $message
+ * @return bool true when allowed; false after sending 403
+ */
+function br_require_super_admin($api, PDO $conn, ?object $actor, string $message = 'Super Admin access required'): bool
+{
+    if (br_actor_is_super_admin($conn, $actor)) {
+        return true;
+    }
+    if (is_object($api) && method_exists($api, 'sendJsonResponse')) {
+        $api->sendJsonResponse(403, $message);
+    }
+    return false;
+}
+
 function br_count_super_admins(PDO $conn): int
 {
     if (!br_users_has_is_super_admin_col($conn)) {
