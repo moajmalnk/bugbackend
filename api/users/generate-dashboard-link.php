@@ -73,8 +73,8 @@ try {
     }
     
     // Why: `role` is the target user; `admin_role` records the issuing admin for
-    // audit. Data APIs must NOT grant global scope while impersonating — they use
-    // BaseAPI::hasGlobalDataScope() so lists stay on assigned projects.
+    // audit. hasGlobalDataScope() follows the acting role — Admin targets see the
+    // full catalog; tester/developer targets stay on assigned projects.
     $payload = [
         'iat' => $issuedAt,
         'exp' => $expiration,
