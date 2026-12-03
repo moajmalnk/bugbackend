@@ -365,6 +365,11 @@ class UserController extends BaseAPI {
                 return;
             }
 
+            // Why: Frontend modals expect `name`; users table has username only.
+            if (empty($user['name'])) {
+                $user['name'] = $user['username'] ?? '';
+            }
+
             // Why: Surface Employee ID on user details once join date + DOB exist.
             if (in_array('employee_code', $cols, true)) {
                 $existingCode = isset($user['employee_code']) ? trim((string) $user['employee_code']) : '';
@@ -2006,12 +2011,24 @@ class UserController extends BaseAPI {
                     $this->sendJsonResponse(500, "Failed to update user");
                     return;
                 }
-                if ($deactivatingAccount) {
+                if ($deactivatingAccount || $reactivatingAccount) {
+                    require_once __DIR__ . '/../../utils/user_account_status_history.php';
                     require_once __DIR__ . '/../../utils/inactive_account_channels.php';
-                    br_revoke_channels_for_inactive_user($conn, (string) $id);
-                } elseif ($reactivatingAccount) {
-                    require_once __DIR__ . '/../../utils/inactive_account_channels.php';
-                    br_restore_push_after_reactivation($conn, (string) $id);
+                    $prevActiveForLog = $deactivatingAccount ? 1 : 0;
+                    $nextActiveForLog = $reactivatingAccount ? 1 : 0;
+                    br_log_user_account_status_change(
+                        $conn,
+                        (string) $id,
+                        $reactivatingAccount ? 'activate' : 'deactivate',
+                        $prevActiveForLog,
+                        $nextActiveForLog,
+                        isset($actor->user_id) ? (string) $actor->user_id : null
+                    );
+                    if ($deactivatingAccount) {
+                        br_revoke_channels_for_inactive_user($conn, (string) $id);
+                    } else {
+                        br_restore_push_after_reactivation($conn, (string) $id);
+                    }
                 }
             }
 
