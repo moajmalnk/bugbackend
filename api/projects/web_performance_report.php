@@ -185,6 +185,22 @@ try {
 
     if ($method === 'POST') {
         $updateId = isset($body['id']) ? trim((string) $body['id']) : '';
+        if ($updateId === '') {
+            $auditGuess = isset($body['audit_date'])
+                ? br_web_perf_normalize_audit_date(trim((string) $body['audit_date']))
+                : '';
+            if ($auditGuess !== '' && $projectId !== '') {
+                $dup = $conn->prepare(
+                    'SELECT id FROM project_web_performance_reports WHERE project_id = ? AND audit_date = ? LIMIT 1'
+                );
+                $dup->execute([$projectId, $auditGuess]);
+                $dupId = $dup->fetchColumn();
+                if ($dupId) {
+                    $updateId = (string) $dupId;
+                    $body['id'] = $updateId;
+                }
+            }
+        }
         if ($updateId !== '') {
             $load = $conn->prepare('SELECT * FROM project_web_performance_reports WHERE id = ? AND project_id = ? LIMIT 1');
             $load->execute([$updateId, $projectId]);
@@ -201,7 +217,7 @@ try {
             }
             /** @var array<string, mixed> $incoming */
             $incoming = $validated['payload'];
-            $auditDate = (string) $existing['audit_date'];
+            $auditDate = br_web_perf_normalize_audit_date((string) $existing['audit_date']);
             $mobileShot = webPerfStoreScreenshot($projectId, $auditDate, 'mobile', $_FILES['mobile_screenshot'] ?? null);
             $desktopShot = webPerfStoreScreenshot($projectId, $auditDate, 'desktop', $_FILES['desktop_screenshot'] ?? null);
             if ($mobileShot) {
@@ -259,7 +275,14 @@ try {
             ]);
 
             $reports = br_web_perf_list_reports($conn, $projectId, $auditDate);
-            $api->sendJsonResponse(200, 'Report updated', $reports[0] ?? null);
+            if (!empty($reports[0])) {
+                $api->sendJsonResponse(200, 'Report updated', $reports[0]);
+                exit;
+            }
+            $reload = $conn->prepare('SELECT * FROM project_web_performance_reports WHERE id = ? AND project_id = ? LIMIT 1');
+            $reload->execute([$updateId, $projectId]);
+            $fresh = $reload->fetch(PDO::FETCH_ASSOC);
+            $api->sendJsonResponse(200, 'Report updated', br_web_perf_shape_row($fresh ?: $existing));
             exit;
         }
 
@@ -270,16 +293,7 @@ try {
         }
         /** @var array<string, mixed> $payload */
         $payload = $validated['payload'];
-        $auditDate = $payload['audit_date'];
-
-        $dup = $conn->prepare(
-            'SELECT id FROM project_web_performance_reports WHERE project_id = ? AND audit_date = ? LIMIT 1'
-        );
-        $dup->execute([$projectId, $auditDate]);
-        if ($dup->fetch()) {
-            $api->sendJsonResponse(409, 'A report already exists for this audit date. Edit that entry instead.');
-            exit;
-        }
+        $auditDate = br_web_perf_normalize_audit_date($payload['audit_date']);
 
         $mobileShot = webPerfStoreScreenshot($projectId, $auditDate, 'mobile', $_FILES['mobile_screenshot'] ?? null);
         $desktopShot = webPerfStoreScreenshot($projectId, $auditDate, 'desktop', $_FILES['desktop_screenshot'] ?? null);
@@ -320,7 +334,14 @@ try {
         ]);
 
         $reports = br_web_perf_list_reports($conn, $projectId, $auditDate);
-        $api->sendJsonResponse(201, 'Report saved', $reports[0] ?? null);
+        if (!empty($reports[0])) {
+            $api->sendJsonResponse(201, 'Report saved', $reports[0]);
+            exit;
+        }
+        $load = $conn->prepare('SELECT * FROM project_web_performance_reports WHERE id = ? LIMIT 1');
+        $load->execute([$id]);
+        $saved = $load->fetch(PDO::FETCH_ASSOC) ?: null;
+        $api->sendJsonResponse(201, 'Report saved', $saved ? br_web_perf_shape_row($saved) : ['id' => $id, 'audit_date' => $auditDate]);
         exit;
     }
 

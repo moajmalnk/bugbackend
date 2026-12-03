@@ -8,6 +8,19 @@ require_once __DIR__ . '/../config/utils.php';
 
 const BR_WEB_PERF_EDIT_HOURS = 48;
 
+function br_web_perf_normalize_audit_date(?string $value): string
+{
+    if ($value === null || trim($value) === '') {
+        return '';
+    }
+    $trimmed = trim($value);
+    if (preg_match('/^(\d{4}-\d{2}-\d{2})/', $trimmed, $m)) {
+        return $m[1];
+    }
+    $ts = strtotime($trimmed);
+    return $ts !== false ? date('Y-m-d', $ts) : $trimmed;
+}
+
 function br_web_perf_table_ready(PDO $conn): bool
 {
     try {
@@ -102,30 +115,48 @@ function br_web_perf_staff_can_access(PDO $conn, $decoded, string $projectId): b
 function br_web_perf_list_reports(PDO $conn, string $projectId, ?string $auditDate = null, int $limit = 50): array
 {
     $limit = max(1, min(200, $limit));
-    if ($auditDate !== null && $auditDate !== '') {
-        $stmt = $conn->prepare(
-            'SELECT r.*, u.username AS submitted_by_name
-             FROM project_web_performance_reports r
-             LEFT JOIN users u ON u.id = r.submitted_by
-             WHERE r.project_id = ? AND r.audit_date = ?
-             LIMIT 1'
-        );
-        $stmt->execute([$projectId, $auditDate]);
-        $row = $stmt->fetch(PDO::FETCH_ASSOC);
-        return $row ? [br_web_perf_shape_row($row)] : [];
-    }
+    $auditDate = $auditDate !== null && $auditDate !== ''
+        ? br_web_perf_normalize_audit_date($auditDate)
+        : null;
 
-    $stmt = $conn->prepare(
-        "SELECT r.*, u.username AS submitted_by_name
-         FROM project_web_performance_reports r
-         LEFT JOIN users u ON u.id = r.submitted_by
-         WHERE r.project_id = ?
-         ORDER BY r.audit_date DESC, r.created_at DESC
-         LIMIT {$limit}"
-    );
-    $stmt->execute([$projectId]);
-    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
-    return array_map('br_web_perf_shape_row', $rows);
+    $run = static function (bool $withUserJoin) use ($conn, $projectId, $auditDate, $limit): array {
+        $userSelect = $withUserJoin
+            ? 'u.username AS submitted_by_name'
+            : 'NULL AS submitted_by_name';
+        $userJoin = $withUserJoin ? 'LEFT JOIN users u ON u.id = r.submitted_by' : '';
+
+        if ($auditDate !== null && $auditDate !== '') {
+            $stmt = $conn->prepare(
+                "SELECT r.*, {$userSelect}
+                 FROM project_web_performance_reports r
+                 {$userJoin}
+                 WHERE r.project_id = ? AND r.audit_date = ?
+                 LIMIT 1"
+            );
+            $stmt->execute([$projectId, $auditDate]);
+            $row = $stmt->fetch(PDO::FETCH_ASSOC);
+            return $row ? [br_web_perf_shape_row($row)] : [];
+        }
+
+        $stmt = $conn->prepare(
+            "SELECT r.*, {$userSelect}
+             FROM project_web_performance_reports r
+             {$userJoin}
+             WHERE r.project_id = ?
+             ORDER BY r.audit_date DESC, r.created_at DESC
+             LIMIT {$limit}"
+        );
+        $stmt->execute([$projectId]);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        return array_map('br_web_perf_shape_row', $rows);
+    };
+
+    try {
+        return $run(true);
+    } catch (Throwable $e) {
+        error_log('br_web_perf_list_reports (with user join): ' . $e->getMessage());
+        return $run(false);
+    }
 }
 
 function br_web_perf_within_edit_window(?string $createdAt): bool
@@ -254,6 +285,9 @@ function br_web_perf_clamp_score($raw): ?int
  */
 function br_web_perf_shape_row(array $row): array
 {
+    if (isset($row['audit_date'])) {
+        $row['audit_date'] = br_web_perf_normalize_audit_date((string) $row['audit_date']);
+    }
     $within = br_web_perf_within_edit_window($row['created_at'] ?? null);
     $row['edit_window_open'] = $within;
     $row['edit_locked_at'] = null;
