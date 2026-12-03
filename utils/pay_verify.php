@@ -518,6 +518,28 @@ function br_pay_verify_period_is_complete(string $periodEnd): bool
     return $periodEnd < br_pay_verify_today_ymd();
 }
 
+/**
+ * Why: Pay-verify weeks are Mon–Sat but hours are clipped to the salary month.
+ * A Nov 30–Dec 5 week only holds Nov 30 for November — it must be verifiable
+ * once Nov 30 ends, not after the full calendar week ends in December.
+ */
+function br_pay_verify_week_clip_end(
+    string $weekEnd,
+    ?string $yearMonth = null,
+    ?string $monthEnd = null
+): string {
+    $weekEnd = trim($weekEnd);
+    $clipTo = trim((string)$monthEnd);
+    if ($clipTo === '' && $yearMonth) {
+        $bounds = br_pay_verify_month_bounds(trim($yearMonth));
+        $clipTo = $bounds ? (string)$bounds['end'] : '';
+    }
+    if ($clipTo !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $weekEnd) && $weekEnd > $clipTo) {
+        return $clipTo;
+    }
+    return $weekEnd;
+}
+
 /** @return string|null YYYY-MM */
 function br_pay_verify_ym_from_date(?string $date): ?string
 {

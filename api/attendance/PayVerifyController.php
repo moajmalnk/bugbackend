@@ -503,11 +503,14 @@ class PayVerifyController extends BaseAPI
             $this->sendJsonResponse(409, 'Week already admin-approved');
             return;
         }
-        $weekEnd = (string)($row['week_end'] ?? '');
-        if (!br_pay_verify_period_is_complete($weekEnd)) {
+        $clipEnd = br_pay_verify_week_clip_end(
+            (string)($row['week_end'] ?? ''),
+            (string)($row['year_month'] ?? null)
+        );
+        if (!br_pay_verify_period_is_complete($clipEnd)) {
             $this->sendJsonResponse(
                 422,
-                'This week is still open. Verify only after the week ends (no future days).'
+                'This week is still open for this month. Verify only after the month days in the week have ended.'
             );
             return;
         }
@@ -588,11 +591,14 @@ class PayVerifyController extends BaseAPI
             $this->sendJsonResponse(422, 'Employee must verify the week before admin approval');
             return;
         }
-        $weekEnd = (string)($row['week_end'] ?? '');
-        if (!br_pay_verify_period_is_complete($weekEnd)) {
+        $clipEnd = br_pay_verify_week_clip_end(
+            (string)($row['week_end'] ?? ''),
+            (string)($row['year_month'] ?? null)
+        );
+        if (!br_pay_verify_period_is_complete($clipEnd)) {
             $this->sendJsonResponse(
                 422,
-                'This week is still open. Approve only after the week ends (no future days).'
+                'This week is still open for this month. Approve only after the month days in the week have ended.'
             );
             return;
         }
