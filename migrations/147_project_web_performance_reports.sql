@@ -1,5 +1,9 @@
 -- Lighthouse audit reports per web project (one row per audit date).
 -- Why: Track Mobile/Desktop Performance ≥95 with dated screenshots; lock edits after 48h.
+--
+-- If phpMyAdmin returns #1050 "already exists", the table is present — do not re-run CREATE.
+-- Verify: DESCRIBE project_web_performance_reports; SHOW TABLES LIKE 'project_web_performance_reports';
+-- Then deploy backend (web_performance_report.php + utils/web_performance_reports.php) and hard-refresh the app.
 
 CREATE TABLE IF NOT EXISTS `project_web_performance_reports` (
   `id` CHAR(36) NOT NULL,

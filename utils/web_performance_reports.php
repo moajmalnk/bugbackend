@@ -11,29 +11,35 @@ const BR_WEB_PERF_EDIT_HOURS = 48;
 function br_web_perf_table_ready(PDO $conn): bool
 {
     try {
-        $res = $conn->query("SHOW TABLES LIKE 'project_web_performance_reports'");
-        if (!$res || !$res->fetch(PDO::FETCH_NUM)) {
+        $stmt = $conn->prepare(
+            'SELECT 1 FROM information_schema.tables
+             WHERE table_schema = DATABASE()
+               AND table_name = ?
+             LIMIT 1'
+        );
+        $stmt->execute(['project_web_performance_reports']);
+        if (!$stmt->fetchColumn()) {
             return false;
         }
-        $conn->query('SELECT id FROM project_web_performance_reports LIMIT 0');
+        $conn->query(
+            'SELECT id, project_id, outcome, audit_date, submitted_by, created_at
+             FROM project_web_performance_reports LIMIT 0'
+        );
         return true;
     } catch (Throwable $e) {
+        error_log('br_web_perf_table_ready: ' . $e->getMessage());
         return false;
     }
 }
 
 function br_web_perf_ensure_schema(PDO $conn): bool
 {
-    static $ok = null;
-    if ($ok !== null) {
-        return $ok;
+    if (br_web_perf_table_ready($conn)) {
+        return true;
     }
     try {
-        $res = $conn->query("SHOW TABLES LIKE 'project_web_performance_reports'");
-        $ok = (bool) ($res && $res->fetch(PDO::FETCH_ASSOC));
-        if (!$ok) {
-            $conn->exec(
-                "CREATE TABLE IF NOT EXISTS `project_web_performance_reports` (
+        $conn->exec(
+            "CREATE TABLE IF NOT EXISTS `project_web_performance_reports` (
                   `id` CHAR(36) NOT NULL,
                   `project_id` CHAR(36) NOT NULL,
                   `outcome` ENUM('completed', 'not_completed') NOT NULL,
@@ -59,23 +65,11 @@ function br_web_perf_ensure_schema(PDO $conn): bool
                   KEY `idx_proj_web_perf_created` (`project_id`, `created_at`),
                   KEY `idx_proj_web_perf_project` (`project_id`)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
-            );
-            $res2 = $conn->query("SHOW TABLES LIKE 'project_web_performance_reports'");
-            $ok = (bool) ($res2 && $res2->fetch(PDO::FETCH_ASSOC));
-        }
-        if ($ok) {
-            try {
-                $conn->query('SELECT id FROM project_web_performance_reports LIMIT 0');
-            } catch (Throwable $probe) {
-                error_log('br_web_perf_ensure_schema probe: ' . $probe->getMessage());
-                $ok = false;
-            }
-        }
+        );
     } catch (Throwable $e) {
-        error_log('br_web_perf_ensure_schema: ' . $e->getMessage());
-        $ok = false;
+        error_log('br_web_perf_ensure_schema create: ' . $e->getMessage());
     }
-    return $ok;
+    return br_web_perf_table_ready($conn);
 }
 
 /**

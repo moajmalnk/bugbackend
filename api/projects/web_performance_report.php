@@ -117,20 +117,21 @@ try {
         }
 
         $reports = [];
+        $listError = null;
         if ($schemaReady) {
             try {
                 $auditDate = isset($_GET['audit_date']) ? trim((string) $_GET['audit_date']) : null;
                 $reports = br_web_perf_list_reports($conn, $projectId, $auditDate);
             } catch (PDOException $e) {
                 error_log('web_performance_report.php list: ' . $e->getMessage());
-                $schemaReady = false;
+                $listError = 'Could not load audit history. If the table was created manually, run DESCRIBE project_web_performance_reports and match migration 147.';
             }
         }
 
         $isSuper = br_actor_is_super_admin($conn, $decoded);
         $setupHint = $schemaReady
-            ? null
-            : 'Run migration 147_project_web_performance_reports.sql on the production database (phpMyAdmin), then save again.';
+            ? $listError
+            : 'Table missing or incomplete. In phpMyAdmin on the same database the API uses: if CREATE says #1050 (already exists), run DESCRIBE project_web_performance_reports and compare to migrations/147_project_web_performance_reports.sql. Then deploy the latest web_performance_report.php and refresh.';
 
         $api->sendJsonResponse(200, 'OK', [
             'project_id' => $projectId,
