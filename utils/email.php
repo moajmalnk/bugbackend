@@ -1307,6 +1307,14 @@ function sendCodoRuleStatusEmail(
     $phaseLabel = ucfirst(strtolower(trim((string) $phase))) ?: 'Team';
     $titleDisplay = trim((string) $ruleTitle) !== '' ? trim((string) $ruleTitle) : (string) $ruleKey;
     $url = $codoUrl ?: 'https://bugs.bugricer.com/admin/common-codo';
+    // Why: Open button must land on this rule card, not the full rules list.
+    if (trim((string) $ruleKey) !== '' && strpos($url, 'focus=') === false) {
+        $sep = strpos($url, '?') !== false ? '&' : '?';
+        $url .= $sep . http_build_query([
+            'tab' => 'all',
+            'focus' => (string) $ruleKey,
+        ]);
+    }
 
     if ($statusKey === 'doubt') {
         $accent = '#d97706';
@@ -1349,7 +1357,7 @@ function sendCodoRuleStatusEmail(
           <p style=\"text-align: center; margin: 24px 0 8px 0;\">
             <a href=\"" . htmlspecialchars((string) $url) . "\"
                style=\"display: inline-block; background-color: {$accent}; color: #ffffff; text-decoration: none; padding: 12px 22px; border-radius: 8px; font-weight: 600;\">
-              Open BugRicer Rules
+              Open this rule
             </a>
           </p>
           <p style=\"font-size: 14px; margin-bottom: 0;\">Best regards,<br>The BugRicer Team</p>

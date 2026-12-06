@@ -458,7 +458,20 @@ class CodoRulesController extends BaseAPI
             $nameStmt = $this->conn->prepare('SELECT username FROM users WHERE id = ? LIMIT 1');
             $nameStmt->execute([$userId]);
             $username = trim((string)($nameStmt->fetchColumn() ?: '')) ?: 'A team member';
-            $codoUrl = 'https://bugs.bugricer.com/admin/common-codo';
+            // Why: WhatsApp / email / in-app Open must land on this rule card (?focus=),
+            // not the bare BugRicer Rules list.
+            $sectionByStatus = [
+                'acknowledged' => 'acknowledged',
+                'doubt' => 'doubt',
+                'not_required' => 'not_required',
+            ];
+            $statusKey = strtolower(trim($status));
+            $codoQuery = http_build_query([
+                'tab' => 'all',
+                'focus' => $ruleKey,
+                'section' => $sectionByStatus[$statusKey] ?? 'pending',
+            ]);
+            $codoUrl = 'https://bugs.bugricer.com/admin/common-codo?' . $codoQuery;
 
             try {
                 require_once __DIR__ . '/../NotificationManager.php';

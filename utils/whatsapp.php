@@ -2385,6 +2385,14 @@ function sendCodoRuleStatusWhatsAppToAdmins(
         $phaseLabel = ucfirst(strtolower(trim((string) $phase))) ?: 'Team';
         $titleDisplay = trim((string) $ruleTitle) !== '' ? trim((string) $ruleTitle) : (string) $ruleKey;
         $url = $codoUrl ?: 'https://bugs.bugricer.com/admin/common-codo';
+        // Why: always deep-link the specific rule when callers pass only the list URL.
+        if (trim((string) $ruleKey) !== '' && strpos($url, 'focus=') === false) {
+            $sep = strpos($url, '?') !== false ? '&' : '?';
+            $url .= $sep . http_build_query([
+                'tab' => 'all',
+                'focus' => (string) $ruleKey,
+            ]);
+        }
 
         $message = "📋 *CODO Rule Response*\n\n";
         $message .= "*" . trim((string) $username) . "* marked a rule as *{$statusLabel}*\n\n";

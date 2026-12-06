@@ -1142,6 +1142,8 @@ class NotificationManager extends BaseAPI {
                 'entity_type' => 'codo',
                 'entity_id' => $ruleId,
                 'status' => (string) $status,
+                // Persist rule_key in bug_title so the app can deep-link (?focus=).
+                'bug_title' => (string) $ruleKey,
                 'rule_key' => (string) $ruleKey,
                 'phase' => (string) $phase,
                 'created_by' => $userName,
