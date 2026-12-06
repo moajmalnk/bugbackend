@@ -301,7 +301,7 @@ function br_pay_verify_weeks_overlapping_month(string $monthStart, string $month
  * Why: Pay Verify Day times mirror checkout — projects + Lunch/Breaks/Other
  * allocation so Super Admin and workforce see Allocated X / Yh (Zh left).
  *
- * @return array<string, array{projects:list<array{id:string,name:string,hours:float}>,time_allocation:?array<string,mixed>}>
+ * @return array<string, array{projects:list<array{id:string,name:string,hours:float}>,time_allocation:?array<string,mixed>,is_admin_hours:bool}>
  */
 function br_pay_verify_day_work_by_date(
     PDO $conn,
@@ -324,7 +324,8 @@ function br_pay_verify_day_work_by_date(
         $hasUpdates = isset($cols['project_updates']);
         $hasPlanned = isset($cols['planned_projects']);
         $hasAllocation = isset($cols['time_allocation']);
-        if (!$hasUpdates && !$hasPlanned && !$hasAllocation) {
+        $hasNotes = isset($cols['notes']);
+        if (!$hasUpdates && !$hasPlanned && !$hasAllocation && !$hasNotes) {
             return [];
         }
 
@@ -337,6 +338,9 @@ function br_pay_verify_day_work_by_date(
         }
         if ($hasAllocation) {
             $select[] = 'time_allocation';
+        }
+        if ($hasNotes) {
+            $select[] = 'notes';
         }
 
         $live = function_exists('br_work_submission_live_and')
@@ -359,6 +363,8 @@ function br_pay_verify_day_work_by_date(
             }
             $projects = [];
             $seen = [];
+            $isAdminHours = $hasNotes
+                && strpos((string)($row['notes'] ?? ''), '[ADMIN HOURS ENTRY') !== false;
 
             $updatesRaw = $hasUpdates ? ($row['project_updates'] ?? null) : null;
             if (is_string($updatesRaw) && $updatesRaw !== '') {
@@ -397,7 +403,9 @@ function br_pay_verify_day_work_by_date(
             }
 
             // Fallback: check-in planned projects when checkout updates are empty.
-            if ($projects === [] && $hasPlanned) {
+            // Why: Admin forgot-checkout hours have no real project split — do not invent
+            // zero-hour planned chips that look like incomplete project work.
+            if ($projects === [] && $hasPlanned && !$isAdminHours) {
                 $plannedRaw = $row['planned_projects'] ?? null;
                 if (is_string($plannedRaw) && $plannedRaw !== '') {
                     $decoded = json_decode($plannedRaw, true);
@@ -426,7 +434,7 @@ function br_pay_verify_day_work_by_date(
             }
 
             $timeAllocation = null;
-            if ($hasAllocation) {
+            if ($hasAllocation && !$isAdminHours) {
                 $allocRaw = $row['time_allocation'] ?? null;
                 if (is_string($allocRaw) && $allocRaw !== '') {
                     $decoded = json_decode($allocRaw, true);
@@ -437,10 +445,11 @@ function br_pay_verify_day_work_by_date(
                 }
             }
 
-            if ($projects !== [] || $timeAllocation !== null) {
+            if ($projects !== [] || $timeAllocation !== null || $isAdminHours) {
                 $rawByDate[$date] = [
                     'projects' => $projects,
                     'time_allocation' => $timeAllocation,
+                    'is_admin_hours' => $isAdminHours,
                 ];
             }
         }
@@ -476,6 +485,7 @@ function br_pay_verify_day_work_by_date(
             $byDate[$date] = [
                 'projects' => $resolved,
                 'time_allocation' => $payload['time_allocation'],
+                'is_admin_hours' => !empty($payload['is_admin_hours']),
             ];
         }
     } catch (Throwable $e) {
@@ -521,6 +531,7 @@ function br_pay_verify_range_attendance(
         $day['time_allocation'] = is_array($work['time_allocation'] ?? null)
             ? $work['time_allocation']
             : null;
+        $day['is_admin_hours'] = !empty($work['is_admin_hours']);
         $days[] = $day;
         $status = (string)($day['day_status'] ?? 'off');
         $hours = (float)($day['hours'] ?? 0);
