@@ -10,6 +10,7 @@ require_once __DIR__ . '/weekly_report.php';
 require_once __DIR__ . '/leave_attendance.php';
 require_once __DIR__ . '/attendance_roles.php';
 require_once __DIR__ . '/workforce_access.php';
+require_once __DIR__ . '/checkout_time_allocation.php';
 
 /**
  * Ensure pay-verify tables exist (migration 123 or inline DDL).
@@ -297,12 +298,12 @@ function br_pay_verify_weeks_overlapping_month(string $monthStart, string $month
 }
 
 /**
- * Why: Pay Verify Day times need which projects were worked each day for
- * Super Admin and workforce — prefer checkout project_updates, else check-in plans.
+ * Why: Pay Verify Day times mirror checkout — projects + Lunch/Breaks/Other
+ * allocation so Super Admin and workforce see Allocated X / Yh (Zh left).
  *
- * @return array<string, list<array{id:string,name:string,hours:float}>>
+ * @return array<string, array{projects:list<array{id:string,name:string,hours:float}>,time_allocation:?array<string,mixed>}>
  */
-function br_pay_verify_projects_by_date(
+function br_pay_verify_day_work_by_date(
     PDO $conn,
     string $userId,
     string $rangeStart,
@@ -320,17 +321,22 @@ function br_pay_verify_projects_by_date(
             return [];
         }
 
-        $select = ['submission_date'];
         $hasUpdates = isset($cols['project_updates']);
         $hasPlanned = isset($cols['planned_projects']);
-        if (!$hasUpdates && !$hasPlanned) {
+        $hasAllocation = isset($cols['time_allocation']);
+        if (!$hasUpdates && !$hasPlanned && !$hasAllocation) {
             return [];
         }
+
+        $select = ['submission_date'];
         if ($hasUpdates) {
             $select[] = 'project_updates';
         }
         if ($hasPlanned) {
             $select[] = 'planned_projects';
+        }
+        if ($hasAllocation) {
+            $select[] = 'time_allocation';
         }
 
         $live = function_exists('br_work_submission_live_and')
@@ -419,8 +425,23 @@ function br_pay_verify_projects_by_date(
                 }
             }
 
-            if ($projects !== []) {
-                $rawByDate[$date] = $projects;
+            $timeAllocation = null;
+            if ($hasAllocation) {
+                $allocRaw = $row['time_allocation'] ?? null;
+                if (is_string($allocRaw) && $allocRaw !== '') {
+                    $decoded = json_decode($allocRaw, true);
+                    $allocRaw = is_array($decoded) ? $decoded : null;
+                }
+                if (is_array($allocRaw)) {
+                    $timeAllocation = br_normalize_time_allocation($allocRaw, $date);
+                }
+            }
+
+            if ($projects !== [] || $timeAllocation !== null) {
+                $rawByDate[$date] = [
+                    'projects' => $projects,
+                    'time_allocation' => $timeAllocation,
+                ];
             }
         }
 
@@ -435,9 +456,9 @@ function br_pay_verify_projects_by_date(
             }
         }
 
-        foreach ($rawByDate as $date => $projects) {
+        foreach ($rawByDate as $date => $payload) {
             $resolved = [];
-            foreach ($projects as $p) {
+            foreach ($payload['projects'] as $p) {
                 $id = (string)$p['id'];
                 $name = trim((string)($p['name'] ?? ''));
                 if ($name === '' && isset($nameMap[$id]) && $nameMap[$id] !== '') {
@@ -452,10 +473,13 @@ function br_pay_verify_projects_by_date(
                     'hours' => (float)($p['hours'] ?? 0),
                 ];
             }
-            $byDate[$date] = $resolved;
+            $byDate[$date] = [
+                'projects' => $resolved,
+                'time_allocation' => $payload['time_allocation'],
+            ];
         }
     } catch (Throwable $e) {
-        error_log('br_pay_verify_projects_by_date: ' . $e->getMessage());
+        error_log('br_pay_verify_day_work_by_date: ' . $e->getMessage());
         return [];
     }
 
@@ -472,7 +496,7 @@ function br_pay_verify_range_attendance(
     string $rangeEnd
 ): array {
     $full = br_weekly_attendance_summary($conn, $userId, $rangeStart, $rangeEnd);
-    $projectsByDate = br_pay_verify_projects_by_date($conn, $userId, $rangeStart, $rangeEnd);
+    $dayWorkByDate = br_pay_verify_day_work_by_date($conn, $userId, $rangeStart, $rangeEnd);
     $days = [];
     $summary = [
         'days_worked' => 0,
@@ -492,7 +516,11 @@ function br_pay_verify_range_attendance(
         if ($date < $rangeStart || $date > $rangeEnd) {
             continue;
         }
-        $day['projects'] = $projectsByDate[$date] ?? [];
+        $work = $dayWorkByDate[$date] ?? null;
+        $day['projects'] = is_array($work['projects'] ?? null) ? $work['projects'] : [];
+        $day['time_allocation'] = is_array($work['time_allocation'] ?? null)
+            ? $work['time_allocation']
+            : null;
         $days[] = $day;
         $status = (string)($day['day_status'] ?? 'off');
         $hours = (float)($day['hours'] ?? 0);
