@@ -1,13 +1,12 @@
 <?php
 /**
- * POST — Super Admin only.
+ * POST — Admin / Super Admin.
  * Suggest Technologies / Key Responsibilities / assessment for an Experience Certificate.
  *
  * Why: Prefer Gemini when configured; always fall back to role catalog so HR can
  * customize offline even when AI is unavailable.
  */
 require_once __DIR__ . '/../../api/BaseAPI.php';
-require_once __DIR__ . '/../../utils/super_admin.php';
 require_once __DIR__ . '/../../services/GeminiService.php';
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
@@ -252,12 +251,9 @@ function br_cert_sanitize_lines($value, int $maxLines = 12, int $maxLineLen = 24
 try {
     $api = new BaseAPI();
     $decoded = $api->validateToken();
-    if (($decoded->role ?? '') !== 'admin') {
+    // Why: Experience Certificate issue/edit is Admin + Super Admin (JWT role admin).
+    if (!BaseAPI::hasGlobalDataScope($decoded)) {
         $api->sendJsonResponse(403, 'Only admins can request certificate suggestions');
-        exit();
-    }
-    if (!br_actor_is_super_admin($api->getConnection(), $decoded)) {
-        $api->sendJsonResponse(403, 'Only a Super Admin can request certificate suggestions');
         exit();
     }
 
