@@ -1372,7 +1372,7 @@ class WorkSubmissionController extends BaseAPI {
             $date = trim((string)($payload['submission_date'] ?? ''));
             $hours = isset($payload['hours_today']) ? (float)$payload['hours_today'] : 0;
             $adminNote = trim((string)($payload['admin_note'] ?? ''));
-            $workNote = trim((string)($payload['work_note'] ?? 'Admin entry — developer forgot checkout'));
+            $workNote = trim((string)($payload['work_note'] ?? 'Missed checkout — hours added by admin'));
 
             if ($targetUserId === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
                 $this->sendJsonResponse(400, 'user_id and submission_date (YYYY-MM-DD) are required');
@@ -1387,7 +1387,7 @@ class WorkSubmissionController extends BaseAPI {
                 return;
             }
             if ($workNote === '') {
-                $workNote = 'Admin entry — developer forgot checkout';
+                $workNote = 'Missed checkout — hours added by admin';
             }
 
             $userStmt = $this->conn->prepare('SELECT id, username FROM users WHERE id = ? LIMIT 1');
