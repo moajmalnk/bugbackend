@@ -297,6 +297,172 @@ function br_pay_verify_weeks_overlapping_month(string $monthStart, string $month
 }
 
 /**
+ * Why: Pay Verify Day times need which projects were worked each day for
+ * Super Admin and workforce — prefer checkout project_updates, else check-in plans.
+ *
+ * @return array<string, list<array{id:string,name:string,hours:float}>>
+ */
+function br_pay_verify_projects_by_date(
+    PDO $conn,
+    string $userId,
+    string $rangeStart,
+    string $rangeEnd
+): array {
+    $byDate = [];
+    try {
+        $cols = [];
+        try {
+            $colStmt = $conn->query('SHOW COLUMNS FROM work_submissions');
+            while ($col = $colStmt->fetch(PDO::FETCH_ASSOC)) {
+                $cols[(string)($col['Field'] ?? '')] = true;
+            }
+        } catch (Throwable $e) {
+            return [];
+        }
+
+        $select = ['submission_date'];
+        $hasUpdates = isset($cols['project_updates']);
+        $hasPlanned = isset($cols['planned_projects']);
+        if (!$hasUpdates && !$hasPlanned) {
+            return [];
+        }
+        if ($hasUpdates) {
+            $select[] = 'project_updates';
+        }
+        if ($hasPlanned) {
+            $select[] = 'planned_projects';
+        }
+
+        $live = function_exists('br_work_submission_live_and')
+            ? br_work_submission_live_and($conn)
+            : '';
+        $sql = 'SELECT ' . implode(', ', $select)
+            . ' FROM work_submissions'
+            . ' WHERE user_id = ? AND submission_date >= ? AND submission_date <= ?'
+            . $live
+            . ' ORDER BY submission_date ASC';
+        $stmt = $conn->prepare($sql);
+        $stmt->execute([$userId, $rangeStart, $rangeEnd]);
+
+        $rawByDate = [];
+        $allIds = [];
+        while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+            $date = (string)($row['submission_date'] ?? '');
+            if ($date === '') {
+                continue;
+            }
+            $projects = [];
+            $seen = [];
+
+            $updatesRaw = $hasUpdates ? ($row['project_updates'] ?? null) : null;
+            if (is_string($updatesRaw) && $updatesRaw !== '') {
+                $decoded = json_decode($updatesRaw, true);
+                $updatesRaw = is_array($decoded) ? $decoded : null;
+            }
+            if (is_array($updatesRaw)) {
+                foreach ($updatesRaw as $item) {
+                    if (!is_array($item)) {
+                        continue;
+                    }
+                    $pid = trim((string)($item['project_id'] ?? ''));
+                    if ($pid === '' || isset($seen[$pid])) {
+                        continue;
+                    }
+                    $hours = (float)($item['hours'] ?? 0);
+                    $notes = trim((string)($item['notes'] ?? ''));
+                    $progress = (int)($item['progress_percentage'] ?? 0);
+                    $status = strtolower(trim((string)($item['status'] ?? 'in_progress')));
+                    $meaningful = $hours > 0
+                        || $notes !== ''
+                        || $progress > 0
+                        || !in_array($status, ['in_progress', 'not_started', ''], true);
+                    if (!$meaningful) {
+                        continue;
+                    }
+                    $seen[$pid] = true;
+                    $allIds[$pid] = true;
+                    $nameHint = trim((string)($item['project_name'] ?? $item['name'] ?? ''));
+                    $projects[] = [
+                        'id' => $pid,
+                        'name' => $nameHint,
+                        'hours' => round(max(0, $hours), 2),
+                    ];
+                }
+            }
+
+            // Fallback: check-in planned projects when checkout updates are empty.
+            if ($projects === [] && $hasPlanned) {
+                $plannedRaw = $row['planned_projects'] ?? null;
+                if (is_string($plannedRaw) && $plannedRaw !== '') {
+                    $decoded = json_decode($plannedRaw, true);
+                    $plannedRaw = is_array($decoded) ? $decoded : null;
+                }
+                if (is_array($plannedRaw)) {
+                    foreach ($plannedRaw as $item) {
+                        $pid = is_array($item)
+                            ? trim((string)($item['project_id'] ?? $item['id'] ?? ''))
+                            : trim((string)$item);
+                        if ($pid === '' || isset($seen[$pid])) {
+                            continue;
+                        }
+                        $seen[$pid] = true;
+                        $allIds[$pid] = true;
+                        $nameHint = is_array($item)
+                            ? trim((string)($item['project_name'] ?? $item['name'] ?? ''))
+                            : '';
+                        $projects[] = [
+                            'id' => $pid,
+                            'name' => $nameHint,
+                            'hours' => 0.0,
+                        ];
+                    }
+                }
+            }
+
+            if ($projects !== []) {
+                $rawByDate[$date] = $projects;
+            }
+        }
+
+        $nameMap = [];
+        $ids = array_keys($allIds);
+        if ($ids !== []) {
+            $placeholders = implode(',', array_fill(0, count($ids), '?'));
+            $pStmt = $conn->prepare("SELECT id, name FROM projects WHERE id IN ($placeholders)");
+            $pStmt->execute($ids);
+            while ($p = $pStmt->fetch(PDO::FETCH_ASSOC)) {
+                $nameMap[(string)$p['id']] = (string)($p['name'] ?? '');
+            }
+        }
+
+        foreach ($rawByDate as $date => $projects) {
+            $resolved = [];
+            foreach ($projects as $p) {
+                $id = (string)$p['id'];
+                $name = trim((string)($p['name'] ?? ''));
+                if ($name === '' && isset($nameMap[$id]) && $nameMap[$id] !== '') {
+                    $name = $nameMap[$id];
+                }
+                if ($name === '') {
+                    $name = $id;
+                }
+                $resolved[] = [
+                    'id' => $id,
+                    'name' => $name,
+                    'hours' => (float)($p['hours'] ?? 0),
+                ];
+            }
+            $byDate[$date] = $resolved;
+        }
+    } catch (Throwable $e) {
+        error_log('br_pay_verify_projects_by_date: ' . $e->getMessage());
+        return [];
+    }
+
+    return $byDate;
+}
+
+/**
  * @return array{summary:array<string,mixed>,days:array<int,array<string,mixed>>}
  */
 function br_pay_verify_range_attendance(
@@ -306,6 +472,7 @@ function br_pay_verify_range_attendance(
     string $rangeEnd
 ): array {
     $full = br_weekly_attendance_summary($conn, $userId, $rangeStart, $rangeEnd);
+    $projectsByDate = br_pay_verify_projects_by_date($conn, $userId, $rangeStart, $rangeEnd);
     $days = [];
     $summary = [
         'days_worked' => 0,
@@ -325,6 +492,7 @@ function br_pay_verify_range_attendance(
         if ($date < $rangeStart || $date > $rangeEnd) {
             continue;
         }
+        $day['projects'] = $projectsByDate[$date] ?? [];
         $days[] = $day;
         $status = (string)($day['day_status'] ?? 'off');
         $hours = (float)($day['hours'] ?? 0);
