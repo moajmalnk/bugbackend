@@ -63,6 +63,7 @@ class CheckInController extends BaseAPI {
             $plannedProjects = $input['planned_projects'] ?? [];
             $plannedWork = $input['planned_work'] ?? '';
             $plannedWorkStatus = $input['planned_work_status'] ?? 'not_started';
+            $plannedProjectPlansRaw = $input['planned_project_plans'] ?? [];
             $workMode = br_normalize_work_mode($input['work_mode'] ?? null);
 
             if ($workMode === null) {
@@ -199,9 +200,76 @@ class CheckInController extends BaseAPI {
             if (!is_array($plannedProjects)) {
                 $plannedProjects = [];
             }
-            
+            $plannedProjects = array_values(array_filter(array_map(static function ($id) {
+                return trim((string)$id);
+            }, $plannedProjects), static function ($id) {
+                return $id !== '';
+            }));
+
+            // Why: Store a concrete plan per selected project for admin/user history.
+            $plannedProjectPlans = [];
+            if (is_array($plannedProjectPlansRaw)) {
+                foreach ($plannedProjectPlansRaw as $row) {
+                    if (!is_array($row)) {
+                        continue;
+                    }
+                    $pid = trim((string)($row['project_id'] ?? ''));
+                    $pname = trim((string)($row['project_name'] ?? ''));
+                    $plan = trim((string)($row['plan'] ?? ''));
+                    if ($pid === '' || $plan === '') {
+                        continue;
+                    }
+                    if (mb_strlen($plan) > 500) {
+                        $plan = mb_substr($plan, 0, 500);
+                    }
+                    $plannedProjectPlans[] = [
+                        'project_id' => $pid,
+                        'project_name' => $pname !== '' ? $pname : $pid,
+                        'plan' => $plan,
+                    ];
+                }
+            }
+
+            if (!empty($plannedProjects)) {
+                $planById = [];
+                foreach ($plannedProjectPlans as $row) {
+                    $planById[$row['project_id']] = $row['plan'];
+                }
+                foreach ($plannedProjects as $pid) {
+                    if (!isset($planById[$pid]) || mb_strlen(trim((string)$planById[$pid])) < 3) {
+                        $this->sendJsonResponse(
+                            400,
+                            'Add a short plan for each selected project before checking in.'
+                        );
+                        return;
+                    }
+                }
+            } elseif (trim((string)$plannedWork) === '') {
+                $this->sendJsonResponse(
+                    400,
+                    'Select projects with plans, or describe planned work for today.'
+                );
+                return;
+            }
+
             // Convert planned_projects array to JSON
             $plannedProjectsJson = !empty($plannedProjects) ? json_encode($plannedProjects) : null;
+            $plannedProjectPlansJson = !empty($plannedProjectPlans)
+                ? json_encode($plannedProjectPlans, JSON_UNESCAPED_UNICODE)
+                : null;
+
+            // Keep planned_work readable for older email/WhatsApp consumers.
+            if (!empty($plannedProjectPlans)) {
+                $composedParts = [];
+                foreach ($plannedProjectPlans as $row) {
+                    $composedParts[] = '• ' . $row['project_name'] . "\n  " . $row['plan'];
+                }
+                $notes = trim((string)$plannedWork);
+                if ($notes !== '') {
+                    $composedParts[] = "Other notes:\n" . $notes;
+                }
+                $plannedWork = implode("\n\n", $composedParts);
+            }
 
             // Auto-migrate: add check_in_time column if missing
             try {
@@ -273,6 +341,24 @@ class CheckInController extends BaseAPI {
                 }
             } catch (Exception $e) {
                 error_log("⚠️ CheckInController - planned_work_status column migration error (non-fatal): " . $e->getMessage());
+            }
+
+            // Auto-migrate: structured per-project plans
+            $hasPlannedProjectPlansCol = false;
+            try {
+                $check = $this->conn->query("SHOW COLUMNS FROM work_submissions LIKE 'planned_project_plans'");
+                if ($check->rowCount() === 0) {
+                    $alterResult = $this->conn->exec(
+                        "ALTER TABLE work_submissions ADD COLUMN planned_project_plans JSON NULL DEFAULT NULL AFTER planned_projects"
+                    );
+                    if ($alterResult !== false) {
+                        $hasPlannedProjectPlansCol = true;
+                    }
+                } else {
+                    $hasPlannedProjectPlansCol = true;
+                }
+            } catch (Exception $e) {
+                error_log("⚠️ CheckInController - planned_project_plans column migration error (non-fatal): " . $e->getMessage());
             }
 
             $checkInTime = date('Y-m-d H:i:s');
@@ -349,30 +435,58 @@ class CheckInController extends BaseAPI {
 
                 error_log("🔍 CheckInController - Updating existing record (ID: " . $existing['id'] . ")");
 
-                $updateStmt = $this->conn->prepare(
-                    'UPDATE work_submissions
-                     SET check_in_time = ?, planned_projects = ?, planned_work = ?, planned_work_status = ?,
-                         work_mode = ?, is_late = ?,
-                         check_in_lat = ?, check_in_lng = ?, check_in_accuracy_m = ?, check_in_distance_m = ?
-                     WHERE user_id = ? AND submission_date = ?'
-                );
-                if (!$updateStmt) {
-                    throw new Exception("Failed to prepare update statement: " . implode(", ", $this->conn->errorInfo()));
+                if ($hasPlannedProjectPlansCol) {
+                    $updateStmt = $this->conn->prepare(
+                        'UPDATE work_submissions
+                         SET check_in_time = ?, planned_projects = ?, planned_project_plans = ?, planned_work = ?, planned_work_status = ?,
+                             work_mode = ?, is_late = ?,
+                             check_in_lat = ?, check_in_lng = ?, check_in_accuracy_m = ?, check_in_distance_m = ?
+                         WHERE user_id = ? AND submission_date = ?'
+                    );
+                    if (!$updateStmt) {
+                        throw new Exception("Failed to prepare update statement: " . implode(", ", $this->conn->errorInfo()));
+                    }
+                    $updateResult = $updateStmt->execute([
+                        $checkInTime,
+                        $plannedProjectsJson,
+                        $plannedProjectPlansJson,
+                        $plannedWork,
+                        $plannedWorkStatus,
+                        $workMode,
+                        $isLate,
+                        $checkInLat,
+                        $checkInLng,
+                        $checkInAccuracy,
+                        $checkInDistance,
+                        $userId,
+                        $submissionDate,
+                    ]);
+                } else {
+                    $updateStmt = $this->conn->prepare(
+                        'UPDATE work_submissions
+                         SET check_in_time = ?, planned_projects = ?, planned_work = ?, planned_work_status = ?,
+                             work_mode = ?, is_late = ?,
+                             check_in_lat = ?, check_in_lng = ?, check_in_accuracy_m = ?, check_in_distance_m = ?
+                         WHERE user_id = ? AND submission_date = ?'
+                    );
+                    if (!$updateStmt) {
+                        throw new Exception("Failed to prepare update statement: " . implode(", ", $this->conn->errorInfo()));
+                    }
+                    $updateResult = $updateStmt->execute([
+                        $checkInTime,
+                        $plannedProjectsJson,
+                        $plannedWork,
+                        $plannedWorkStatus,
+                        $workMode,
+                        $isLate,
+                        $checkInLat,
+                        $checkInLng,
+                        $checkInAccuracy,
+                        $checkInDistance,
+                        $userId,
+                        $submissionDate,
+                    ]);
                 }
-                $updateResult = $updateStmt->execute([
-                    $checkInTime,
-                    $plannedProjectsJson,
-                    $plannedWork,
-                    $plannedWorkStatus,
-                    $workMode,
-                    $isLate,
-                    $checkInLat,
-                    $checkInLng,
-                    $checkInAccuracy,
-                    $checkInDistance,
-                    $userId,
-                    $submissionDate,
-                ]);
 
                 if (!$updateResult) {
                     throw new Exception("Failed to update: " . implode(", ", $updateStmt->errorInfo()));
@@ -387,30 +501,58 @@ class CheckInController extends BaseAPI {
                 error_log("🔍 CheckInController - Inserting new record");
 
                 // hours_today always starts at 0 (Sunday included — never auto-add 8h)
-                $insertStmt = $this->conn->prepare(
-                    'INSERT INTO work_submissions
-                        (user_id, submission_date, check_in_time, planned_projects, planned_work, planned_work_status,
-                         work_mode, is_late, late_strike_consumed, hours_today,
-                         check_in_lat, check_in_lng, check_in_accuracy_m, check_in_distance_m)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)'
-                );
-                if (!$insertStmt) {
-                    throw new Exception("Failed to prepare insert statement: " . implode(", ", $this->conn->errorInfo()));
+                if ($hasPlannedProjectPlansCol) {
+                    $insertStmt = $this->conn->prepare(
+                        'INSERT INTO work_submissions
+                            (user_id, submission_date, check_in_time, planned_projects, planned_project_plans, planned_work, planned_work_status,
+                             work_mode, is_late, late_strike_consumed, hours_today,
+                             check_in_lat, check_in_lng, check_in_accuracy_m, check_in_distance_m)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)'
+                    );
+                    if (!$insertStmt) {
+                        throw new Exception("Failed to prepare insert statement: " . implode(", ", $this->conn->errorInfo()));
+                    }
+                    $insertResult = $insertStmt->execute([
+                        $userId,
+                        $submissionDate,
+                        $checkInTime,
+                        $plannedProjectsJson,
+                        $plannedProjectPlansJson,
+                        $plannedWork,
+                        $plannedWorkStatus,
+                        $workMode,
+                        $isLate,
+                        $checkInLat,
+                        $checkInLng,
+                        $checkInAccuracy,
+                        $checkInDistance,
+                    ]);
+                } else {
+                    $insertStmt = $this->conn->prepare(
+                        'INSERT INTO work_submissions
+                            (user_id, submission_date, check_in_time, planned_projects, planned_work, planned_work_status,
+                             work_mode, is_late, late_strike_consumed, hours_today,
+                             check_in_lat, check_in_lng, check_in_accuracy_m, check_in_distance_m)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)'
+                    );
+                    if (!$insertStmt) {
+                        throw new Exception("Failed to prepare insert statement: " . implode(", ", $this->conn->errorInfo()));
+                    }
+                    $insertResult = $insertStmt->execute([
+                        $userId,
+                        $submissionDate,
+                        $checkInTime,
+                        $plannedProjectsJson,
+                        $plannedWork,
+                        $plannedWorkStatus,
+                        $workMode,
+                        $isLate,
+                        $checkInLat,
+                        $checkInLng,
+                        $checkInAccuracy,
+                        $checkInDistance,
+                    ]);
                 }
-                $insertResult = $insertStmt->execute([
-                    $userId,
-                    $submissionDate,
-                    $checkInTime,
-                    $plannedProjectsJson,
-                    $plannedWork,
-                    $plannedWorkStatus,
-                    $workMode,
-                    $isLate,
-                    $checkInLat,
-                    $checkInLng,
-                    $checkInAccuracy,
-                    $checkInDistance,
-                ]);
 
                 if (!$insertResult) {
                     throw new Exception("Failed to insert: " . implode(", ", $insertStmt->errorInfo()));
@@ -473,6 +615,7 @@ class CheckInController extends BaseAPI {
                 'check_in_time' => $checkInTime,
                 'submission_date' => $submissionDate,
                 'planned_projects' => $plannedProjects,
+                'planned_project_plans' => $plannedProjectPlans,
                 'planned_work' => $plannedWork,
                 'planned_work_status' => $plannedWorkStatus,
                 'work_mode' => $workMode,
@@ -558,12 +701,10 @@ class CheckInController extends BaseAPI {
                             error_log("⚠️ Deferred yesterday attendance for check-in notice: " . $e->getMessage());
                         }
 
-                        $plannedSummary = $plannedWork;
-                        if (!empty($projectNames)) {
+                        // planned_work already includes per-project plan composition when present.
+                        $plannedSummary = trim((string)$plannedWork);
+                        if ($plannedSummary === '' && !empty($projectNames)) {
                             $plannedSummary = implode(', ', $projectNames);
-                            if ($plannedWork) {
-                                $plannedSummary .= ' — ' . $plannedWork;
-                            }
                         }
 
                         try {

@@ -114,6 +114,7 @@ class WorkSubmissionController extends BaseAPI {
             $plannedWork = $payload['planned_work'] ?? null;
             $plannedWorkStatus = $payload['planned_work_status'] ?? 'not_started';
             $plannedWorkNotes = $payload['planned_work_notes'] ?? null;
+            $plannedProjectPlansJson = $this->encodePlannedProjectPlans($payload['planned_project_plans'] ?? null);
 
             // Calendar month totals (1st through submission date)
             $monthTotals = br_compute_calendar_month_totals($this->conn, $userId, $date);
@@ -236,6 +237,17 @@ class WorkSubmissionController extends BaseAPI {
                 // ignore; migration may fail if no permissions
             }
 
+            try {
+                $check = $this->conn->query("SHOW COLUMNS FROM work_submissions LIKE 'planned_project_plans'");
+                if ($check->rowCount() === 0) {
+                    $this->conn->exec(
+                        "ALTER TABLE work_submissions ADD COLUMN planned_project_plans JSON NULL DEFAULT NULL AFTER planned_projects"
+                    );
+                }
+            } catch (Exception $e) {
+                // ignore; migration may fail if no permissions
+            }
+
             $this->ensureExtraHoursApprovalColumns();
 
             // Keep overtime aligned with explicit extra-hours requests.
@@ -300,6 +312,18 @@ class WorkSubmissionController extends BaseAPI {
                         total_hours_cumulative=VALUES(total_hours_cumulative), completed_tasks=VALUES(completed_tasks), pending_tasks=VALUES(pending_tasks), ongoing_tasks=VALUES(ongoing_tasks), notes=VALUES(notes)";
                 $stmt = $this->conn->prepare($sql);
                 $stmt->execute([$userId, $date, $start, $hours, $overtime, $days, $cumulative, $completed, $pending, $ongoing, $notes]);
+            }
+
+            // Persist structured plans when the column exists (kept separate for insert compatibility).
+            if (in_array('planned_project_plans', $columns, true) && array_key_exists('planned_project_plans', $payload)) {
+                try {
+                    $planStmt = $this->conn->prepare(
+                        "UPDATE work_submissions SET planned_project_plans = ? WHERE user_id = ? AND submission_date = ?"
+                    );
+                    $planStmt->execute([$plannedProjectPlansJson, $userId, $date]);
+                } catch (Exception $e) {
+                    error_log('⚠️ planned_project_plans persist: ' . $e->getMessage());
+                }
             }
 
             // Persist OT request fields when columns exist (kept separate for backward-compatible inserts).
@@ -1627,6 +1651,12 @@ class WorkSubmissionController extends BaseAPI {
                 $plannedProjects = $existing['planned_projects'] ?? null;
             }
 
+            if (array_key_exists('planned_project_plans', $payload)) {
+                $plannedProjectPlans = $this->encodePlannedProjectPlans($payload['planned_project_plans']);
+            } else {
+                $plannedProjectPlans = $existing['planned_project_plans'] ?? null;
+            }
+
             $breakEntries = [];
             if (array_key_exists('break_entries', $payload)) {
                 if (is_array($payload['break_entries'])) {
@@ -1717,6 +1747,10 @@ class WorkSubmissionController extends BaseAPI {
                 $setParts[] = 'planned_projects = ?';
                 $values[] = $plannedProjects;
             }
+            if (in_array('planned_project_plans', $cols, true)) {
+                $setParts[] = 'planned_project_plans = ?';
+                $values[] = $plannedProjectPlans;
+            }
             if (in_array('planned_work', $cols, true)) {
                 $setParts[] = 'planned_work = ?';
                 $values[] = $plannedWork;
@@ -1776,6 +1810,52 @@ class WorkSubmissionController extends BaseAPI {
             error_log('adminUpdateSubmission: ' . $e->getMessage());
             $this->sendJsonResponse(500, 'Failed to update submission');
         }
+    }
+
+    /**
+     * Why: Normalize check-in / checkout per-project plans into durable JSON rows.
+     */
+    private function encodePlannedProjectPlans($raw): ?string
+    {
+        if ($raw === null) {
+            return null;
+        }
+        if (is_string($raw)) {
+            $decoded = json_decode($raw, true);
+            if (!is_array($decoded)) {
+                return null;
+            }
+            $raw = $decoded;
+        }
+        if (!is_array($raw) || empty($raw)) {
+            return null;
+        }
+
+        $rows = [];
+        foreach ($raw as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $pid = trim((string)($item['project_id'] ?? ''));
+            $pname = trim((string)($item['project_name'] ?? ''));
+            $plan = trim((string)($item['plan'] ?? ''));
+            if ($pid === '' || $plan === '') {
+                continue;
+            }
+            if (mb_strlen($plan) > 500) {
+                $plan = mb_substr($plan, 0, 500);
+            }
+            $rows[] = [
+                'project_id' => $pid,
+                'project_name' => $pname !== '' ? $pname : $pid,
+                'plan' => $plan,
+            ];
+        }
+
+        if (empty($rows)) {
+            return null;
+        }
+        return json_encode($rows, JSON_UNESCAPED_UNICODE);
     }
 }
 ?>
