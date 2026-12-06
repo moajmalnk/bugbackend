@@ -160,18 +160,20 @@ class AdminSidebarCountsController extends BaseAPI
         if ($this->dbTableExists('projects')) {
             $liveProjects = $this->projectRecycleBinExclude();
             $liveProjectsP = $this->projectRecycleBinExclude('p');
-            $nonArchived = "(status != 'archived' OR status IS NULL)";
-            $nonArchivedP = "(p.status != 'archived' OR p.status IS NULL)";
+            // Why: Match frontend isProjectInSidebarCatalog — Ongoing only; completed /
+            // release_ready / archived stay behind Status filter (like archived vault).
+            $liveCatalog = "(status = 'active' OR status IS NULL OR status = '')";
+            $liveCatalogP = "(p.status = 'active' OR p.status IS NULL OR p.status = '')";
             if ($isAdmin) {
                 $counts['projects'] = $this->countOrZero(
-                    "SELECT COUNT(*) FROM projects WHERE {$nonArchived} AND {$liveProjects}"
+                    "SELECT COUNT(*) FROM projects WHERE {$liveCatalog} AND {$liveProjects}"
                 );
             } elseif ($this->dbTableExists('project_members')) {
                 $counts['projects'] = $this->countOrZero(
                     "SELECT COUNT(DISTINCT pm.project_id)
                      FROM project_members pm
                      INNER JOIN projects p ON p.id = pm.project_id
-                     WHERE pm.user_id = ? AND {$nonArchivedP} AND {$liveProjectsP}",
+                     WHERE pm.user_id = ? AND {$liveCatalogP} AND {$liveProjectsP}",
                     [$userId]
                 );
             }
@@ -184,7 +186,7 @@ class AdminSidebarCountsController extends BaseAPI
                 $counts['compliance'] = $this->countIncompleteCompliance(
                     $userId,
                     $isAdmin,
-                    $nonArchivedP,
+                    $liveCatalogP,
                     $liveProjectsP
                 );
             }
