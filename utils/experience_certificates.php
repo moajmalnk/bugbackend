@@ -234,6 +234,7 @@ function experienceCertificatesPublish(
  */
 function experienceCertificatesStaffMeta(array $row): array
 {
+    $payload = experienceCertificatesDecodePayload($row);
     return [
         'id' => (string) ($row['id'] ?? ''),
         'token' => (string) ($row['token'] ?? ''),
@@ -241,5 +242,8 @@ function experienceCertificatesStaffMeta(array $row): array
         'status' => (string) ($row['status'] ?? ''),
         'created_at' => $row['created_at'] ?? null,
         'public_path' => '/verify/certificate/' . (string) ($row['token'] ?? ''),
+        // Why: Dialog restores last published dates/fields so reopen/update
+        // does not reset start/end/certificate dates to "today".
+        'certificate' => $payload,
     ];
 }
