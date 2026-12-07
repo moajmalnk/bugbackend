@@ -2928,8 +2928,9 @@ class BugController extends BaseAPI {
             }
 
             if ($fixedBy !== '') {
-                // Match UI fixer identity: prefer fixed_by, fall back to updated_by
-                $where[] = "COALESCE(NULLIF(TRIM(b.fixed_by), ''), b.updated_by) = ?";
+                // Match UI fixer identity: prefer fixed_by, fall back to updated_by.
+                // CAST avoids TRIM/illegal-mix failures on legacy INT actor columns.
+                $where[] = "COALESCE(NULLIF(TRIM(CAST(b.fixed_by AS CHAR)), ''), CAST(b.updated_by AS CHAR)) = ?";
                 $countParams[] = $fixedBy;
             }
 
@@ -2947,9 +2948,11 @@ class BugController extends BaseAPI {
             }
 
             if ($bugTypeId !== '' && $this->bugTypesTablesExist()) {
+                // Why: bugs.id vs bug_bug_types.bug_id can differ in collation; bare `=` 500s.
                 $where[] = "EXISTS (
                     SELECT 1 FROM bug_bug_types j
-                    WHERE j.bug_id = b.id AND j.bug_type_id = ?
+                    WHERE j.bug_id COLLATE utf8mb4_unicode_ci = CAST(b.id AS CHAR) COLLATE utf8mb4_unicode_ci
+                      AND j.bug_type_id COLLATE utf8mb4_unicode_ci = CAST(? AS CHAR) COLLATE utf8mb4_unicode_ci
                 )";
                 $countParams[] = $bugTypeId;
             }
@@ -3106,7 +3109,7 @@ class BugController extends BaseAPI {
                     "SELECT COUNT(*) as total FROM bugs b{$facetSql}" .
                     (!empty($facetWhere) ? " AND " : " WHERE ") .
                     "{$resolvedStatusSql}{$verificationFacetSql}
-                     AND COALESCE(NULLIF(TRIM(b.fixed_by), ''), b.updated_by) = ?"
+                     AND COALESCE(NULLIF(TRIM(CAST(b.fixed_by AS CHAR)), ''), CAST(b.updated_by AS CHAR)) = ?"
                 );
                 $myResolvedParams = array_merge($facetParams, [$facetUserId]);
                 $myResolvedStmt->execute($myResolvedParams);
@@ -3114,24 +3117,27 @@ class BugController extends BaseAPI {
             }
 
             $this->ensureTesterRetestColumns();
-            $retestPendingStmt = $this->conn->prepare(
-                "SELECT COUNT(*) as total FROM bugs b{$facetSql}" .
-                (!empty($facetWhere) ? " AND " : " WHERE ") .
-                "b.status = 'fixed' AND b.tester_retested IS NULL"
-            );
-            $retestPendingStmt->execute($facetParams);
-            $retestPendingCount = (int) ($retestPendingStmt->fetch(PDO::FETCH_ASSOC)['total'] ?? 0);
-
+            $retestPendingCount = 0;
             $myRetestPendingCount = 0;
-            if ($facetUserId) {
-                $myRetestPendingStmt = $this->conn->prepare(
+            if ($this->bugsTableHasTesterRetestColumns()) {
+                $retestPendingStmt = $this->conn->prepare(
                     "SELECT COUNT(*) as total FROM bugs b{$facetSql}" .
                     (!empty($facetWhere) ? " AND " : " WHERE ") .
-                    "b.status = 'fixed' AND b.tester_retested IS NULL AND b.reported_by = ?"
+                    "b.status = 'fixed' AND b.tester_retested IS NULL"
                 );
-                $myRetestPendingParams = array_merge($facetParams, [$facetUserId]);
-                $myRetestPendingStmt->execute($myRetestPendingParams);
-                $myRetestPendingCount = (int) ($myRetestPendingStmt->fetch(PDO::FETCH_ASSOC)['total'] ?? 0);
+                $retestPendingStmt->execute($facetParams);
+                $retestPendingCount = (int) ($retestPendingStmt->fetch(PDO::FETCH_ASSOC)['total'] ?? 0);
+
+                if ($facetUserId) {
+                    $myRetestPendingStmt = $this->conn->prepare(
+                        "SELECT COUNT(*) as total FROM bugs b{$facetSql}" .
+                        (!empty($facetWhere) ? " AND " : " WHERE ") .
+                        "b.status = 'fixed' AND b.tester_retested IS NULL AND b.reported_by = ?"
+                    );
+                    $myRetestPendingParams = array_merge($facetParams, [$facetUserId]);
+                    $myRetestPendingStmt->execute($myRetestPendingParams);
+                    $myRetestPendingCount = (int) ($myRetestPendingStmt->fetch(PDO::FETCH_ASSOC)['total'] ?? 0);
+                }
             }
 
             $response = [
