@@ -298,12 +298,13 @@ class ProjectAnalyticsController extends BaseAPI
             }
 
             $fixerCol = $hasFixedBy ? 'b.fixed_by' : 'b.updated_by';
+            $bugLive = in_array('deleted_at', $bugCols, true) ? ' AND b.deleted_at IS NULL' : '';
             $bugsStmt = $this->conn->prepare(
                 "SELECT $bugSelect,
                         (SELECT username FROM users WHERE id = CAST(b.reported_by AS CHAR) LIMIT 1) AS reported_by_name,
                         (SELECT username FROM users WHERE id = CAST({$fixerCol} AS CHAR) LIMIT 1) AS fixed_by_name
                  FROM bugs b
-                 WHERE b.project_id = ?
+                 WHERE b.project_id = ?{$bugLive}
                  ORDER BY b.created_at DESC
                  LIMIT 1000"
             );
@@ -539,8 +540,8 @@ class ProjectAnalyticsController extends BaseAPI
             $memberCount = (int) ($memberCountStmt->fetch(PDO::FETCH_ASSOC)['total'] ?? 0);
 
             $retestsPending = null;
+            $retestLive = in_array('deleted_at', $bugCols, true) ? ' AND deleted_at IS NULL' : '';
             if (in_array('tester_retested', $bugCols, true)) {
-                $retestLive = in_array('deleted_at', $bugCols, true) ? ' AND deleted_at IS NULL' : '';
                 $retestStmt = $this->conn->prepare(
                     "SELECT COUNT(*) AS total FROM bugs
                      WHERE project_id = ? AND status = 'fixed' AND tester_retested IS NULL{$retestLive}"
@@ -548,6 +549,20 @@ class ProjectAnalyticsController extends BaseAPI
                 $retestStmt->execute([$projectId]);
                 $retestsPending = (int) ($retestStmt->fetch(PDO::FETCH_ASSOC)['total'] ?? 0);
             }
+
+            // Why: List rows are capped; badges must match live SQL totals used by Bugs/Fixes tabs.
+            $liveCountStmt = $this->conn->prepare(
+                "SELECT COUNT(*) AS total,
+                        SUM(CASE WHEN status IN ('pending', 'in_progress') THEN 1 ELSE 0 END) AS open_total,
+                        SUM(CASE WHEN status = 'fixed' THEN 1 ELSE 0 END) AS fixed_total
+                 FROM bugs
+                 WHERE project_id = ?{$retestLive}"
+            );
+            $liveCountStmt->execute([$projectId]);
+            $liveCounts = $liveCountStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+            $liveBugTotal = (int) ($liveCounts['total'] ?? count($bugs));
+            $liveOpenTotal = (int) ($liveCounts['open_total'] ?? $openCount);
+            $liveFixedTotal = (int) ($liveCounts['fixed_total'] ?? count($fixes));
 
             $this->sendJsonResponse(200, 'Project analytics retrieved successfully', [
                 'project' => [
@@ -560,17 +575,17 @@ class ProjectAnalyticsController extends BaseAPI
                     'created_at' => $projectRow['created_at'] ?? null,
                     'member_count' => $memberCount,
                     'counts' => [
-                        'bugs' => count($bugs),
-                        'fixes' => count($fixes),
+                        'bugs' => $liveBugTotal,
+                        'fixes' => $liveFixedTotal,
                         'updates' => count($updates),
-                        'open' => $openCount,
+                        'open' => $liveOpenTotal,
                     ],
                 ],
                 'summary' => [
-                    'bugs' => count($bugs),
-                    'fixes' => count($fixes),
+                    'bugs' => $liveBugTotal,
+                    'fixes' => $liveFixedTotal,
                     'updates' => count($updates),
-                    'open' => $openCount,
+                    'open' => $liveOpenTotal,
                     'members' => $memberCount,
                     'avg_rise_duration_seconds' => $riseCount > 0 ? (int) round($riseSum / $riseCount) : null,
                     'avg_rise_duration_label' => $riseCount > 0 ? $formatDuration((int) round($riseSum / $riseCount)) : null,

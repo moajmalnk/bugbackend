@@ -2992,6 +2992,8 @@ class UserController extends BaseAPI {
                 }
             }
             $hasFixedBy = in_array('fixed_by', $bugCols, true);
+            $hasBugDeletedAt = in_array('deleted_at', $bugCols, true);
+            $bugLiveSql = $hasBugDeletedAt ? ' AND b.deleted_at IS NULL' : '';
 
             $bugSelect = "b.id, b.title, b.status, b.priority, b.created_at, b.updated_at, b.project_id, b.reported_by, b.updated_by";
             if ($hasFixedBy) $bugSelect .= ", b.fixed_by";
@@ -3000,9 +3002,9 @@ class UserController extends BaseAPI {
                 "SELECT $bugSelect, p.name AS project_name
                  FROM bugs b
                  LEFT JOIN projects p ON p.id = b.project_id
-                 WHERE b.reported_by = ?
+                 WHERE (b.reported_by = ?
                     OR b.updated_by = ?
-                    " . ($hasFixedBy ? " OR b.fixed_by = ?" : "") . "
+                    " . ($hasFixedBy ? " OR b.fixed_by = ?" : "") . "){$bugLiveSql}
                  ORDER BY b.created_at DESC
                  LIMIT 500"
             );
@@ -3146,6 +3148,60 @@ class UserController extends BaseAPI {
                     if ($durations['fix_duration_seconds'] !== null) {
                         $fixSum += $durations['fix_duration_seconds'];
                         $fixCount++;
+                    }
+                }
+            }
+
+            // Why: Portfolio lists are capped at 500 rows; summary counts must use live SQL totals.
+            $bugLiveBare = $hasBugDeletedAt ? ' AND deleted_at IS NULL' : '';
+            $raisedCountStmt = $this->conn->prepare(
+                "SELECT COUNT(*) AS total FROM bugs WHERE reported_by = ?{$bugLiveBare}"
+            );
+            $raisedCountStmt->execute([$userId]);
+            $totalBugsRaised = (int) ($raisedCountStmt->fetch(PDO::FETCH_ASSOC)['total'] ?? $totalBugsRaised);
+
+            $fixWhere = $hasFixedBy
+                ? "(fixed_by = ? OR ((fixed_by IS NULL OR fixed_by = '') AND updated_by = ? AND status = 'fixed'))"
+                : "(updated_by = ? AND status = 'fixed')";
+            $fixCountStmt = $this->conn->prepare(
+                "SELECT COUNT(*) AS total FROM bugs WHERE status = 'fixed' AND {$fixWhere}{$bugLiveBare}"
+            );
+            $fixCountStmt->execute($hasFixedBy ? [$userId, $userId] : [$userId]);
+            $totalFixes = (int) ($fixCountStmt->fetch(PDO::FETCH_ASSOC)['total'] ?? $totalFixes);
+
+            if (!empty($projectIds)) {
+                $placeholders = implode(',', array_fill(0, count($projectIds), '?'));
+                foreach ($projectsById as $pid => $projectRow) {
+                    $projectsById[$pid]['counts']['bugs'] = 0;
+                    $projectsById[$pid]['counts']['fixes'] = 0;
+                }
+                $projRaisedStmt = $this->conn->prepare(
+                    "SELECT project_id, COUNT(*) AS total
+                     FROM bugs
+                     WHERE reported_by = ? AND project_id IN ({$placeholders}){$bugLiveBare}
+                     GROUP BY project_id"
+                );
+                $projRaisedStmt->execute(array_merge([$userId], $projectIds));
+                foreach ($projRaisedStmt->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+                    $pid = (string) ($row['project_id'] ?? '');
+                    if ($pid !== '' && isset($projectsById[$pid])) {
+                        $projectsById[$pid]['counts']['bugs'] = (int) ($row['total'] ?? 0);
+                    }
+                }
+                $projFixSql = $hasFixedBy
+                    ? "(fixed_by = ? OR ((fixed_by IS NULL OR fixed_by = '') AND updated_by = ? AND status = 'fixed'))"
+                    : "(updated_by = ? AND status = 'fixed')";
+                $projFixStmt = $this->conn->prepare(
+                    "SELECT project_id, COUNT(*) AS total
+                     FROM bugs
+                     WHERE status = 'fixed' AND {$projFixSql} AND project_id IN ({$placeholders}){$bugLiveBare}
+                     GROUP BY project_id"
+                );
+                $projFixStmt->execute(array_merge($hasFixedBy ? [$userId, $userId] : [$userId], $projectIds));
+                foreach ($projFixStmt->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+                    $pid = (string) ($row['project_id'] ?? '');
+                    if ($pid !== '' && isset($projectsById[$pid])) {
+                        $projectsById[$pid]['counts']['fixes'] = (int) ($row['total'] ?? 0);
                     }
                 }
             }
